@@ -1,0 +1,485 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
+import 'package:whistle_chat/core/theme/app_theme.dart';
+import 'package:whistle_chat/features/auth/presentation/auth_controller.dart';
+import 'package:whistle_chat/features/chat/domain/chat_models.dart';
+import 'package:whistle_chat/features/chat/presentation/chat_controller.dart';
+
+class ChatRoomPane extends ConsumerStatefulWidget {
+  const ChatRoomPane({
+    super.key,
+    this.showBackButton = false,
+    this.onBack,
+  });
+
+  final bool showBackButton;
+  final VoidCallback? onBack;
+
+  @override
+  ConsumerState<ChatRoomPane> createState() => _ChatRoomPaneState();
+}
+
+class _ChatRoomPaneState extends ConsumerState<ChatRoomPane> {
+  final _messageController = TextEditingController();
+  final _scrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _messageController.dispose();
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send() async {
+    final text = _messageController.text.trim();
+    if (text.isEmpty) return;
+    _messageController.clear();
+    await ref.read(chatControllerProvider.notifier).sendMessage(text);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(
+          _scrollController.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  void _showPhaseNotice(String featureName) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('$featureName 將於後續階段接上實機模組。'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = ref.watch(chatControllerProvider);
+    final currentUser = ref.watch(authControllerProvider).user;
+    final conversation = state.selectedConversation;
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    if (conversation == null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.forum_outlined,
+              size: 56,
+              color: colorScheme.onSurfaceVariant.withValues(alpha: 0.45),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              '選擇一個對話開始加密聊天',
+              style: theme.textTheme.titleMedium?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final messages = state.activeMessages;
+
+    return Column(
+      children: [
+        Container(
+          height: 66,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: colorScheme.surface,
+            border: Border(
+              bottom: BorderSide(
+                color: colorScheme.outlineVariant.withValues(alpha: 0.4),
+              ),
+            ),
+          ),
+          child: Row(
+            children: [
+              if (widget.showBackButton)
+                IconButton(
+                  tooltip: '返回列表',
+                  onPressed: widget.onBack,
+                  icon: const Icon(Icons.arrow_back_rounded),
+                ),
+              CircleAvatar(
+                radius: 18,
+                backgroundColor: colorScheme.primaryContainer,
+                foregroundColor: colorScheme.onPrimaryContainer,
+                child: conversation.type == ConversationType.group
+                    ? const Icon(Icons.group_rounded, size: 18)
+                    : Text(
+                        conversation.initials,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            conversation.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        const Tooltip(
+                          message: '端對端加密保護中',
+                          child: Icon(
+                            Icons.lock_rounded,
+                            size: 14,
+                            color: AppTheme.e2eeBadgeColor,
+                          ),
+                        ),
+                      ],
+                    ),
+                    Text(
+                      conversation.type == ConversationType.group
+                          ? '${conversation.memberCount} 位成員 • 端對端加密'
+                          : (conversation.isOnline ? '線上 • 端對端加密' : '離線 • 端對端加密'),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: conversation.isOnline
+                            ? AppTheme.onlineGreen
+                            : colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              PopupMenuButton<DisappearingTimer>(
+                tooltip: '閱後即焚計時器',
+                initialValue: conversation.disappearingTimer,
+                onSelected: (timer) => ref
+                    .read(chatControllerProvider.notifier)
+                    .updateDisappearingTimer(timer),
+                icon: Icon(
+                  Icons.timer_outlined,
+                  color: conversation.disappearingTimer != DisappearingTimer.off
+                      ? AppTheme.disappearingAmber
+                      : colorScheme.onSurfaceVariant,
+                ),
+                itemBuilder: (context) => DisappearingTimer.values
+                    .map(
+                      (timer) => PopupMenuItem(
+                        value: timer,
+                        child: Text('閱後即焚：${timer.label}'),
+                      ),
+                    )
+                    .toList(),
+              ),
+              IconButton(
+                tooltip: '語音通話（Phase 5 WebRTC）',
+                onPressed: () => _showPhaseNotice('WebRTC 加密語音通話'),
+                icon: const Icon(Icons.call_outlined),
+              ),
+              IconButton(
+                tooltip: '視訊通話（Phase 5 WebRTC）',
+                onPressed: () => _showPhaseNotice('WebRTC 加密視訊通話'),
+                icon: const Icon(Icons.videocam_outlined),
+              ),
+            ],
+          ),
+        ),
+        if (conversation.disappearingTimer != DisappearingTimer.off)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            color: AppTheme.disappearingAmber.withValues(alpha: 0.14),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(
+                  Icons.local_fire_department_outlined,
+                  size: 15,
+                  color: AppTheme.disappearingAmber,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  '已啟用閱後即焚：新訊息將於 ${conversation.disappearingTimer.label} 後自動銷毀',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: AppTheme.disappearingAmber,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        Expanded(
+          child: ListView.builder(
+            controller: _scrollController,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+            itemCount: messages.length,
+            itemBuilder: (context, index) {
+              final message = messages[index];
+              final isMe = currentUser != null && message.senderId == currentUser.id;
+              return _MessageBubble(
+                message: message,
+                isMe: isMe,
+                showSenderName:
+                    conversation.type == ConversationType.group && !isMe,
+              );
+            },
+          ),
+        ),
+        Container(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+          decoration: BoxDecoration(
+            color: colorScheme.surface,
+            border: Border(
+              top: BorderSide(
+                color: colorScheme.outlineVariant.withValues(alpha: 0.4),
+              ),
+            ),
+          ),
+          child: SafeArea(
+            top: false,
+            child: Row(
+              children: [
+                IconButton(
+                  tooltip: '傳送加密檔案 / 圖片（Phase 4）',
+                  onPressed: () => _showPhaseNotice('加密圖片與檔案傳送'),
+                  icon: const Icon(Icons.attach_file_rounded),
+                ),
+                Expanded(
+                  child: TextField(
+                    key: const Key('message_composer_input'),
+                    controller: _messageController,
+                    minLines: 1,
+                    maxLines: 4,
+                    textInputAction: TextInputAction.send,
+                    onSubmitted: (_) => _send(),
+                    decoration: const InputDecoration(
+                      hintText: '輸入加密訊息…',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                IconButton(
+                  tooltip: '錄製語音訊息（Phase 4）',
+                  onPressed: () => _showPhaseNotice('加密語音訊息錄製'),
+                  icon: const Icon(Icons.mic_none_rounded),
+                ),
+                const SizedBox(width: 4),
+                FilledButton(
+                  key: const Key('send_message_button'),
+                  onPressed: _send,
+                  style: FilledButton.styleFrom(
+                    shape: const CircleBorder(),
+                    padding: const EdgeInsets.all(12),
+                  ),
+                  child: const Icon(Icons.send_rounded, size: 18),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _MessageBubble extends StatelessWidget {
+  const _MessageBubble({
+    required this.message,
+    required this.isMe,
+    required this.showSenderName,
+  });
+
+  final ChatMessage message;
+  final bool isMe;
+  final bool showSenderName;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
+    if (message.type == MessageType.system) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Center(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.65),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              message.content,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: colorScheme.onSurfaceVariant,
+              ),
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ),
+      );
+    }
+
+    final bubbleColor = isMe
+        ? colorScheme.primary
+        : colorScheme.surfaceContainerHigh;
+    final textColor = isMe ? colorScheme.onPrimary : colorScheme.onSurface;
+    final subtleColor = isMe
+        ? colorScheme.onPrimary.withValues(alpha: 0.78)
+        : colorScheme.onSurfaceVariant;
+
+    return Align(
+      alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 480),
+        child: Container(
+          margin: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: bubbleColor,
+            borderRadius: BorderRadius.only(
+              topLeft: const Radius.circular(18),
+              topRight: const Radius.circular(18),
+              bottomLeft: Radius.circular(isMe ? 18 : 4),
+              bottomRight: Radius.circular(isMe ? 4 : 18),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (showSenderName) ...[
+                Text(
+                  message.senderName,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colorScheme.primary,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 4),
+              ],
+              if (message.type == MessageType.audio)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.play_circle_fill_rounded, color: textColor, size: 28),
+                    const SizedBox(width: 10),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          message.content,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: textColor,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        if (message.attachmentMeta != null)
+                          Text(
+                            message.attachmentMeta!,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: subtleColor,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                )
+              else if (message.type == MessageType.file)
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: colorScheme.surface.withValues(alpha: 0.2),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.insert_drive_file_outlined, color: textColor),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  message.attachmentName ?? 'encrypted-file',
+                                  style: theme.textTheme.labelLarge?.copyWith(
+                                    color: textColor,
+                                  ),
+                                ),
+                                if (message.attachmentMeta != null)
+                                  Text(
+                                    message.attachmentMeta!,
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: subtleColor,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      message.content,
+                      style: theme.textTheme.bodyMedium?.copyWith(color: textColor),
+                    ),
+                  ],
+                )
+              else
+                Text(
+                  message.content,
+                  style: theme.textTheme.bodyMedium?.copyWith(color: textColor),
+                ),
+              const SizedBox(height: 4),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (message.isDisappearing) ...[
+                    Icon(Icons.timer_outlined, size: 12, color: subtleColor),
+                    const SizedBox(width: 4),
+                  ],
+                  Text(
+                    DateFormat('HH:mm').format(message.createdAt),
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: subtleColor,
+                      fontSize: 11,
+                    ),
+                  ),
+                  if (isMe) ...[
+                    const SizedBox(width: 4),
+                    Icon(
+                      message.status == MessageDeliveryStatus.read
+                          ? Icons.done_all_rounded
+                          : Icons.done_rounded,
+                      size: 14,
+                      color: subtleColor,
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
