@@ -4,9 +4,11 @@ import 'package:whistle_chat/core/theme/app_theme.dart';
 import 'package:whistle_chat/features/auth/presentation/auth_controller.dart';
 import 'package:whistle_chat/features/chat/domain/chat_models.dart';
 import 'package:whistle_chat/features/chat/presentation/chat_controller.dart';
+import 'package:whistle_chat/features/crypto/presentation/crypto_controller.dart';
+import 'package:whistle_chat/features/crypto/presentation/widgets/safety_number_dialog.dart';
 
-/// Bottom sheet / modal dialog displaying conversation details, disappearing
-/// message policy, and group member management (invite / remove).
+/// Bottom sheet / modal dialog displaying conversation details, E2EE safety
+/// number verification, and group member management (invite / remove).
 class ConversationInfoSheet extends ConsumerStatefulWidget {
   const ConversationInfoSheet({super.key});
 
@@ -43,9 +45,20 @@ class _ConversationInfoSheetState extends ConsumerState<ConversationInfoSheet> {
     });
   }
 
+  void _openSafetyNumber(String peerUserId, String peerDisplayName) {
+    showDialog<void>(
+      context: context,
+      builder: (_) => SafetyNumberDialog(
+        peerUserId: peerUserId,
+        peerDisplayName: peerDisplayName,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(chatControllerProvider);
+    final cryptoState = ref.watch(cryptoControllerProvider);
     final currentUser = ref.watch(authControllerProvider).user;
     final conversation = state.selectedConversation;
     final members = state.activeMembers;
@@ -101,7 +114,7 @@ class _ConversationInfoSheetState extends ConsumerState<ConversationInfoSheet> {
                         Text(
                           conversation.type == ConversationType.group
                               ? '加密群組 • ${members.length} 位成員'
-                              : '一對一端對端加密對話',
+                              : '一對一端對端加密對話（X25519 + XChaCha20）',
                           style: theme.textTheme.bodySmall?.copyWith(
                             color: colorScheme.onSurfaceVariant,
                           ),
@@ -116,6 +129,27 @@ class _ConversationInfoSheetState extends ConsumerState<ConversationInfoSheet> {
                   ),
                 ],
               ),
+              if (conversation.peerUserId != null) ...[
+                const SizedBox(height: 12),
+                FilledButton.tonalIcon(
+                  key: const Key('verify_safety_number_button'),
+                  onPressed: () => _openSafetyNumber(
+                    conversation.peerUserId!,
+                    conversation.title,
+                  ),
+                  icon: Icon(
+                    cryptoState.isPeerVerified(conversation.peerUserId!)
+                        ? Icons.verified_user_rounded
+                        : Icons.fingerprint_rounded,
+                    color: AppTheme.e2eeBadgeColor,
+                  ),
+                  label: Text(
+                    cryptoState.isPeerVerified(conversation.peerUserId!)
+                        ? '已驗證安全碼（查看金鑰指紋）'
+                        : '驗證 60 位數安全碼 / 金鑰指紋',
+                  ),
+                ),
+              ],
               const SizedBox(height: 16),
               const Divider(height: 1),
               const SizedBox(height: 12),
@@ -128,6 +162,7 @@ class _ConversationInfoSheetState extends ConsumerState<ConversationInfoSheet> {
               const SizedBox(height: 8),
               ...members.map((member) {
                 final isSelf = member.userId == currentUser?.id;
+                final isVerified = cryptoState.isPeerVerified(member.userId);
                 final canRemove = conversation.type == ConversationType.group &&
                     !isSelf &&
                     isAdminOrOwner;
@@ -165,12 +200,40 @@ class _ConversationInfoSheetState extends ConsumerState<ConversationInfoSheet> {
                         ),
                     ],
                   ),
-                  title: Text(
-                    isSelf ? '${member.displayName}（你）' : member.displayName,
+                  title: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          isSelf
+                              ? '${member.displayName}（你）'
+                              : member.displayName,
+                        ),
+                      ),
+                      if (isVerified) ...[
+                        const SizedBox(width: 6),
+                        const Icon(
+                          Icons.verified_user_rounded,
+                          size: 15,
+                          color: AppTheme.e2eeBadgeColor,
+                        ),
+                      ],
+                    ],
                   ),
                   subtitle: Text('@${member.username} • ${member.roleLabel}'),
-                  trailing: canRemove
-                      ? IconButton(
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (!isSelf)
+                        IconButton(
+                          tooltip: '驗證安全碼',
+                          onPressed: () => _openSafetyNumber(
+                            member.userId,
+                            member.displayName,
+                          ),
+                          icon: const Icon(Icons.fingerprint_rounded, size: 20),
+                        ),
+                      if (canRemove)
+                        IconButton(
                           tooltip: '移出群組',
                           onPressed: () => ref
                               .read(chatControllerProvider.notifier)
@@ -179,8 +242,9 @@ class _ConversationInfoSheetState extends ConsumerState<ConversationInfoSheet> {
                             Icons.person_remove_outlined,
                             color: colorScheme.error,
                           ),
-                        )
-                      : null,
+                        ),
+                    ],
+                  ),
                 );
               }),
               if (conversation.type == ConversationType.group) ...[

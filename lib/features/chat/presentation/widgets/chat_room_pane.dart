@@ -6,6 +6,7 @@ import 'package:whistle_chat/features/auth/presentation/auth_controller.dart';
 import 'package:whistle_chat/features/chat/domain/chat_models.dart';
 import 'package:whistle_chat/features/chat/presentation/chat_controller.dart';
 import 'package:whistle_chat/features/chat/presentation/widgets/conversation_info_sheet.dart';
+import 'package:whistle_chat/features/crypto/presentation/crypto_controller.dart';
 
 class ChatRoomPane extends ConsumerStatefulWidget {
   const ChatRoomPane({
@@ -69,6 +70,7 @@ class _ChatRoomPaneState extends ConsumerState<ChatRoomPane> {
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(chatControllerProvider);
+    final cryptoState = ref.watch(cryptoControllerProvider);
     final currentUser = ref.watch(authControllerProvider).user;
     final conversation = state.selectedConversation;
     final typingUsers = state.activeTypingUsers;
@@ -98,6 +100,8 @@ class _ChatRoomPaneState extends ConsumerState<ChatRoomPane> {
     }
 
     final messages = state.activeMessages;
+    final isPeerVerified = conversation.peerUserId != null &&
+        cryptoState.isPeerVerified(conversation.peerUserId!);
 
     return Column(
       children: [
@@ -153,11 +157,15 @@ class _ChatRoomPaneState extends ConsumerState<ChatRoomPane> {
                           ),
                         ),
                         const SizedBox(width: 6),
-                        const Tooltip(
-                          message: '端對端加密保護中',
+                        Tooltip(
+                          message: isPeerVerified
+                              ? '已驗證安全碼 • 端對端加密保護中'
+                              : '端對端加密保護中（X25519 + XChaCha20）',
                           child: Icon(
-                            Icons.lock_rounded,
-                            size: 14,
+                            isPeerVerified
+                                ? Icons.verified_user_rounded
+                                : Icons.lock_rounded,
+                            size: 15,
                             color: AppTheme.e2eeBadgeColor,
                           ),
                         ),

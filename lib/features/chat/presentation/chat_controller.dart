@@ -110,6 +110,12 @@ class ChatState {
   }
 }
 
+/// Configurable expiry sweep interval; set to `null` in widget tests to avoid
+/// background periodic timers.
+final expirySweepIntervalProvider = Provider<Duration?>(
+  (ref) => const Duration(seconds: 15),
+);
+
 class ChatController extends Notifier<ChatState> {
   final _uuid = const Uuid();
   StreamSubscription<List<Conversation>>? _convSub;
@@ -117,12 +123,14 @@ class ChatController extends Notifier<ChatState> {
   StreamSubscription<List<ChatMessage>>? _activeMsgSub;
   StreamSubscription<List<String>>? _activeTypingSub;
   Timer? _typingDebounce;
+  Timer? _expirySweepTimer;
   bool _isCurrentlyTyping = false;
 
   @override
   ChatState build() {
     final repo = ref.watch(chatRepositoryProvider);
     ref.watch(chatCacheStoreProvider);
+    final sweepInterval = ref.watch(expirySweepIntervalProvider);
 
     _convSub?.cancel();
     _convSub = repo.watchConversations().listen((conversations) {
@@ -140,8 +148,17 @@ class ChatController extends Notifier<ChatState> {
       );
     });
 
+    _expirySweepTimer?.cancel();
+    if (sweepInterval != null) {
+      _expirySweepTimer = Timer.periodic(
+        sweepInterval,
+        (_) => purgeExpiredMessages(),
+      );
+    }
+
     ref.onDispose(() {
       _typingDebounce?.cancel();
+      _expirySweepTimer?.cancel();
       _convSub?.cancel();
       _onlineSub?.cancel();
       _activeMsgSub?.cancel();
@@ -150,6 +167,37 @@ class ChatController extends Notifier<ChatState> {
 
     Future.microtask(loadConversations);
     return const ChatState(isLoading: true);
+  }
+
+  /// Purges expired disappearing messages from state, local cache, and backend.
+  Future<int> purgeExpiredMessages() async {
+    final now = DateTime.now();
+    final cache = ref.read(chatCacheStoreProvider);
+    var removedLocally = 0;
+
+    final cleanedMap = <String, List<ChatMessage>>{};
+    for (final entry in state.messagesByConversation.entries) {
+      final kept = <ChatMessage>[];
+      for (final message in entry.value) {
+        final expired =
+            message.expiresAt != null && !message.expiresAt!.isAfter(now);
+        if (expired) {
+          removedLocally++;
+          await cache.deleteMessage(message.id);
+        } else {
+          kept.add(message);
+        }
+      }
+      cleanedMap[entry.key] = kept;
+    }
+
+    if (removedLocally > 0) {
+      state = state.copyWith(messagesByConversation: cleanedMap);
+    }
+
+    final removedRemotely =
+        await ref.read(chatRepositoryProvider).purgeExpiredMessages();
+    return removedLocally > removedRemotely ? removedLocally : removedRemotely;
   }
 
   List<Conversation> _applyOnlineFlags(

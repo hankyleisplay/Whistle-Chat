@@ -1,9 +1,12 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:whistle_chat/core/config/app_config.dart';
 import 'package:whistle_chat/core/theme/app_theme.dart';
 import 'package:whistle_chat/core/theme/theme_controller.dart';
 import 'package:whistle_chat/features/auth/presentation/auth_controller.dart';
+import 'package:whistle_chat/features/crypto/domain/e2ee_service.dart';
+import 'package:whistle_chat/features/crypto/presentation/crypto_controller.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -45,9 +48,205 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 
+  Future<void> _showExportBackupDialog() async {
+    final passphraseController = TextEditingController();
+    String? exportedPayload;
+    String? errorText;
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: const Text('匯出加密金鑰備份'),
+              content: SizedBox(
+                width: 400,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      '備份會使用 PBKDF2-HMAC-SHA256（100,000 次迭代）與 XChaCha20-Poly1305 加密你的裝置私鑰。請妥善保管密碼與備份字串。',
+                    ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      key: const Key('backup_passphrase_input'),
+                      controller: passphraseController,
+                      obscureText: true,
+                      decoration: const InputDecoration(
+                        labelText: '設定備份密碼（至少 8 個字元）',
+                      ),
+                    ),
+                    if (errorText != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        errorText!,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                    if (exportedPayload != null) ...[
+                      const SizedBox(height: 14),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Theme.of(context)
+                              .colorScheme
+                              .surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: SelectableText(
+                          exportedPayload!,
+                          key: const Key('exported_backup_text'),
+                          maxLines: 4,
+                          style: const TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 11,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              actions: [
+                if (exportedPayload != null)
+                  TextButton.icon(
+                    onPressed: () async {
+                      await Clipboard.setData(
+                        ClipboardData(text: exportedPayload!),
+                      );
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('已複製加密金鑰備份字串'),
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.copy_rounded, size: 16),
+                    label: const Text('複製'),
+                  ),
+                FilledButton(
+                  key: const Key('generate_backup_button'),
+                  onPressed: () async {
+                    try {
+                      final payload = await ref
+                          .read(cryptoControllerProvider.notifier)
+                          .exportKeyBackup(passphraseController.text);
+                      setDialogState(() {
+                        exportedPayload = payload;
+                        errorText = null;
+                      });
+                    } on E2eeException catch (e) {
+                      setDialogState(() => errorText = e.message);
+                    }
+                  },
+                  child: const Text('產生備份'),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: const Text('關閉'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+    passphraseController.dispose();
+  }
+
+  Future<void> _showRestoreBackupDialog() async {
+    final payloadController = TextEditingController();
+    final passphraseController = TextEditingController();
+    String? errorText;
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: const Text('從備份還原裝置金鑰'),
+              content: SizedBox(
+                width: 400,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextField(
+                      controller: payloadController,
+                      maxLines: 3,
+                      decoration: const InputDecoration(
+                        labelText: '貼上備份字串（whistle-backup-v1:...）',
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: passphraseController,
+                      obscureText: true,
+                      decoration: const InputDecoration(labelText: '備份密碼'),
+                    ),
+                    if (errorText != null) ...[
+                      const SizedBox(height: 8),
+                      Text(
+                        errorText!,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: const Text('取消'),
+                ),
+                FilledButton(
+                  onPressed: () async {
+                    try {
+                      await ref
+                          .read(cryptoControllerProvider.notifier)
+                          .importKeyBackup(
+                            backupPayload: payloadController.text,
+                            passphrase: passphraseController.text,
+                          );
+                      if (!dialogContext.mounted) return;
+                      Navigator.of(dialogContext).pop();
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('已成功還原裝置加密金鑰！'),
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                    } on E2eeException catch (e) {
+                      setDialogState(() => errorText = e.message);
+                    }
+                  },
+                  child: const Text('還原'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+    payloadController.dispose();
+    passphraseController.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authControllerProvider);
+    final cryptoState = ref.watch(cryptoControllerProvider);
     final user = authState.user;
     final themeMode = ref.watch(themeModeProvider);
     final config = ref.watch(appConfigProvider);
@@ -183,7 +382,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           ),
                           const SizedBox(width: 8),
                           Text(
-                            '加密與連線狀態',
+                            '端對端加密與金鑰管理',
                             style: theme.textTheme.titleMedium?.copyWith(
                               fontWeight: FontWeight.w700,
                             ),
@@ -203,9 +402,43 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                       const ListTile(
                         contentPadding: EdgeInsets.zero,
-                        title: Text('裝置加密演算法（Phase 3 啟用）'),
-                        subtitle: Text('X25519 金鑰交換 + XChaCha20-Poly1305'),
-                        trailing: Icon(Icons.key_rounded),
+                        title: Text('加密演算法（已啟用）'),
+                        subtitle: Text('X25519 + Ed25519 + XChaCha20-Poly1305 AEAD'),
+                        trailing: Icon(
+                          Icons.lock_rounded,
+                          color: AppTheme.e2eeBadgeColor,
+                        ),
+                      ),
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('本機金鑰指紋（Ed25519）'),
+                        subtitle: SelectableText(
+                          cryptoState.localFingerprint ?? '正在初始化裝置金鑰…',
+                          key: const Key('local_key_fingerprint'),
+                          style: const TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 12,
+                          ),
+                        ),
+                        trailing: const Icon(Icons.fingerprint_rounded),
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 8,
+                        children: [
+                          FilledButton.tonalIcon(
+                            key: const Key('open_export_backup_button'),
+                            onPressed: _showExportBackupDialog,
+                            icon: const Icon(Icons.download_rounded, size: 18),
+                            label: const Text('匯出加密金鑰備份'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: _showRestoreBackupDialog,
+                            icon: const Icon(Icons.restore_rounded, size: 18),
+                            label: const Text('從備份還原金鑰'),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -213,10 +446,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
               const SizedBox(height: 20),
               OutlinedButton.icon(
-                onPressed: () => ref.read(authControllerProvider.notifier).signOut(),
+                onPressed: () =>
+                    ref.read(authControllerProvider.notifier).signOut(),
                 style: OutlinedButton.styleFrom(
                   foregroundColor: colorScheme.error,
-                  side: BorderSide(color: colorScheme.error.withValues(alpha: 0.5)),
+                  side: BorderSide(
+                    color: colorScheme.error.withValues(alpha: 0.5),
+                  ),
                   padding: const EdgeInsets.symmetric(vertical: 14),
                 ),
                 icon: const Icon(Icons.logout_rounded),
