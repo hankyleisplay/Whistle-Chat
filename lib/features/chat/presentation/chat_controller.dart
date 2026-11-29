@@ -7,6 +7,7 @@ import 'package:whistle_chat/features/auth/presentation/auth_controller.dart';
 import 'package:whistle_chat/features/chat/data/chat_repository.dart';
 import 'package:whistle_chat/features/chat/data/local_chat_cache.dart';
 import 'package:whistle_chat/features/chat/domain/chat_models.dart';
+import 'package:whistle_chat/features/media/domain/encrypted_media_service.dart';
 
 enum ConversationFilter { all, unread, groups }
 
@@ -499,6 +500,40 @@ class ChatController extends Notifier<ChatState> {
       },
     );
     await sendMessage(failedMessage.content);
+  }
+
+  /// Encrypts and uploads a media or voice attachment, then updates state & cache.
+  Future<void> sendMediaMessage(
+    MediaPayload payload, {
+    String caption = '',
+  }) async {
+    final conversation = state.selectedConversation;
+    final currentUser = ref.read(authControllerProvider).user;
+    if (conversation == null || currentUser == null) return;
+
+    final repo = ref.read(chatRepositoryProvider);
+    final cache = ref.read(chatCacheStoreProvider);
+
+    await repo.sendMediaMessage(
+      conversationId: conversation.id,
+      sender: currentUser,
+      payload: payload,
+      caption: caption,
+      timer: conversation.disappearingTimer,
+    );
+
+    final updatedMessages = await repo.fetchMessages(conversation.id);
+    final updatedConversations = await repo.fetchConversations();
+    await cache.saveMessages(conversation.id, updatedMessages);
+    await cache.saveConversations(updatedConversations);
+
+    state = state.copyWith(
+      conversations: updatedConversations,
+      messagesByConversation: {
+        ...state.messagesByConversation,
+        conversation.id: updatedMessages,
+      },
+    );
   }
 
   Future<void> createConversation({

@@ -7,7 +7,7 @@
 - **Phase 1（已完成）：** 全平台 Flutter 專案骨架、響應式介面（桌面/網頁雙欄、手機單欄）、登入/註冊/個人檔案與主題切換、本地 Demo 模式與 Supabase PostgreSQL + RLS 初始 Schema。
 - **Phase 2（已完成）：** Supabase Realtime（`Postgres Changes` 即時收發、`Presence` 線上狀態、`Broadcast` 正在輸入中）、群組成員管理（搜尋 / 邀請 / 移出）、已讀回執（`mark_conversation_read` RPC）、Drift SQLite 本地離線快取與樂觀訊息更新（失敗可重試）。
 - **Phase 3（已完成）：** 端對端加密（`X25519` 金鑰交換 + `Ed25519` 簽章預金鑰 + `HKDF-SHA256` + `XChaCha20-Poly1305 AEAD`、群組 Sender Key 封裝、60 位數安全碼驗證、PBKDF2 密碼加密金鑰備份與還原）與閱後即焚雙端自動清理（前端定時清除 + `pg_cron` 排程）。
-- **Phase 4：** 客戶端加密圖片、影片、檔案與語音訊息（上傳至私有 Supabase Storage）。
+- **Phase 4（已完成）：** 客戶端加密多媒體、圖片/影片/檔案與語音訊息（每檔獨立隨機金鑰 `XChaCha20-Poly1305` 加密 + `SHA-256` 完整性驗證、私有 Supabase Storage `encrypted-attachments`、內嵌語音錄製波形列與解密圖片燈箱預覽）。
 - **Phase 5：** 基於 WebRTC（搭配 Supabase Realtime Broadcast 信令）的即時語音與視訊通話。
 
 ## 目錄結構
