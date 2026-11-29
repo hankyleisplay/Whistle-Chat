@@ -28,6 +28,14 @@ supabase/
   migrations/          # PostgreSQL Schema、RLS 政策、Realtime 與私密 Storage Bucket
 ```
 
+## 線上試用（GitHub Pages）
+
+推送至 `main` 後，GitHub Actions（`.github/workflows/deploy-web.yml`）會自動執行 `flutter analyze`、`flutter test` 並部署 Web 版至：
+
+- https://hankyleisplay.github.io/Whistle-Chat/
+
+未設定 Secrets 時預設以**本地 Demo 模式**啟動（可一鍵預覽所有功能）；若要連線至正式 Supabase 後端，可在 GitHub 儲存庫的 **Settings → Secrets and variables → Actions** 新增 `SUPABASE_URL` 與 `SUPABASE_ANON_KEY`（選填 `TURN_URL`、`TURN_USERNAME`、`TURN_CREDENTIAL`）後重新觸發工作流程。
+
 ## 快速開始
 
 ### 1. 本地 Demo 模式（免設定後端即可預覽）
