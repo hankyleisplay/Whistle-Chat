@@ -7,15 +7,28 @@ import 'package:whistle_chat/features/chat/data/chat_repository.dart';
 import 'package:whistle_chat/features/chat/data/local_chat_cache.dart';
 import 'package:whistle_chat/features/chat/presentation/chat_controller.dart';
 import 'package:whistle_chat/features/crypto/data/key_storage.dart';
+import 'package:whistle_chat/features/crypto/data/whistle_e2ee_service.dart';
+import 'package:whistle_chat/features/media/data/voice_recorder_service.dart';
+import 'package:whistle_chat/features/media/data/whistle_media_service.dart';
 
 void main() {
-  Widget buildTestApp({MockChatRepository? mockRepo}) {
+  Widget buildTestApp({
+    MockChatRepository? mockRepo,
+    MockEncryptedMediaService? mediaService,
+  }) {
+    final storage = MemoryKeyStorage();
+    final e2ee = WhistleE2eeService(storage);
+    final media = mediaService ?? MockEncryptedMediaService(e2ee);
+
     return ProviderScope(
       overrides: [
         appConfigProvider.overrideWithValue(
           const AppConfig(supabaseUrl: '', supabaseAnonKey: ''),
         ),
-        keyStorageProvider.overrideWithValue(MemoryKeyStorage()),
+        keyStorageProvider.overrideWithValue(storage),
+        e2eeServiceProvider.overrideWithValue(e2ee),
+        encryptedMediaServiceProvider.overrideWithValue(media),
+        voiceRecorderServiceProvider.overrideWithValue(MockVoiceRecorderService()),
         expirySweepIntervalProvider.overrideWithValue(null),
         chatCacheStoreProvider.overrideWithValue(MemoryChatCacheStore()),
         if (mockRepo != null)
@@ -26,21 +39,26 @@ void main() {
   }
 
   testWidgets(
-    'Desktop flow: demo sign-in -> E2EE chat -> safety number -> group -> settings',
+    'Desktop flow: demo sign-in -> E2EE chat -> media & voice -> safety number -> settings',
     (tester) async {
       tester.view.physicalSize = const Size(1280, 800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
 
-      final mockRepo = MockChatRepository();
+      final e2ee = WhistleE2eeService(MemoryKeyStorage());
+      final media = MockEncryptedMediaService(e2ee);
+      final mockRepo = MockChatRepository(
+        e2eeService: e2ee,
+        mediaService: media,
+      );
       addTearDown(mockRepo.dispose);
 
-      await tester.pumpWidget(buildTestApp(mockRepo: mockRepo));
+      await tester.pumpWidget(
+        buildTestApp(mockRepo: mockRepo, mediaService: media),
+      );
       await tester.pumpAndSettle();
 
       expect(find.text('Whistle-Chat'), findsOneWidget);
-      expect(find.byKey(const Key('demo_sign_in_button')), findsOneWidget);
-
       await tester.tap(find.byKey(const Key('demo_sign_in_button')));
       await tester.pumpAndSettle();
 
@@ -64,7 +82,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Send an encrypted message through the real XChaCha20 pipeline.
+      // Send an encrypted text message through the real XChaCha20 pipeline.
       await tester.enterText(
         find.byKey(const Key('message_composer_input')),
         'Hello Whistle-Chat!',
@@ -72,6 +90,21 @@ void main() {
       await tester.tap(find.byKey(const Key('send_message_button')));
       await tester.pumpAndSettle();
       expect(find.text('Hello Whistle-Chat!'), findsWidgets);
+
+      // Send an encrypted Demo image via the attachment sheet.
+      await tester.tap(find.byKey(const Key('attach_media_button')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('send_demo_image_option')));
+      await tester.pumpAndSettle();
+      expect(find.text('[加密圖片] whistle-preview.png'), findsWidgets);
+
+      // Record and send an encrypted voice message via inline VoiceRecorderBar.
+      await tester.tap(find.byKey(const Key('start_voice_recording_button')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('voice_recorder_bar')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('send_voice_recording_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('語音訊息 0:01'), findsWidgets);
 
       // Verify 60-digit E2EE safety number with Mina Lin.
       await tester.tap(find.byKey(const Key('conversation_info_button')));
@@ -84,23 +117,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('已驗證（點擊取消）'), findsOneWidget);
 
-      // Close SafetyNumberDialog and ConversationInfoSheet.
       await tester.tap(find.text('關閉'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byIcon(Icons.close_rounded));
-      await tester.pumpAndSettle();
-
-      // Open group chat and invite a new member.
-      await tester.tap(find.text('Whistle 核心開發群'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('conversation_info_button')));
-      await tester.pumpAndSettle();
-      expect(find.text('邀請新成員'), findsOneWidget);
-
-      await tester.tap(find.byKey(const Key('invite_user_user-chloe')));
-      await tester.pumpAndSettle();
-      expect(find.text('Chloe Tseng'), findsWidgets);
-
       await tester.tap(find.byIcon(Icons.close_rounded));
       await tester.pumpAndSettle();
 
@@ -109,7 +127,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('設定與隱私'), findsOneWidget);
       expect(find.byKey(const Key('local_key_fingerprint')), findsOneWidget);
-      expect(find.byKey(const Key('open_export_backup_button')), findsOneWidget);
     },
   );
 

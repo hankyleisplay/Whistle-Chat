@@ -11,6 +11,8 @@ import 'package:whistle_chat/features/crypto/data/key_directory_repository.dart'
 import 'package:whistle_chat/features/crypto/data/key_storage.dart';
 import 'package:whistle_chat/features/crypto/data/whistle_e2ee_service.dart';
 import 'package:whistle_chat/features/crypto/domain/e2ee_service.dart';
+import 'package:whistle_chat/features/media/data/whistle_media_service.dart';
+import 'package:whistle_chat/features/media/domain/encrypted_media_service.dart';
 
 abstract class ChatRepository {
   Future<List<Conversation>> fetchConversations();
@@ -27,6 +29,14 @@ abstract class ChatRepository {
     required AppUser sender,
     required String content,
     MessageType type = MessageType.text,
+    DisappearingTimer timer = DisappearingTimer.off,
+  });
+
+  Future<ChatMessage> sendMediaMessage({
+    required String conversationId,
+    required AppUser sender,
+    required MediaPayload payload,
+    String caption = '',
     DisappearingTimer timer = DisappearingTimer.off,
   });
 
@@ -74,20 +84,32 @@ abstract class ChatRepository {
   void dispose();
 }
 
-/// Reactive in-memory repository with full Phase 2 & Phase 3 features:
+/// Reactive in-memory repository with full Phase 2, 3, and 4 features:
 /// Realtime streams, Presence, Typing indicators, group member management,
-/// read receipts, real XChaCha20-Poly1305 E2EE envelope vault, and TTL purge.
+/// read receipts, real XChaCha20-Poly1305 E2EE envelope vault, encrypted media,
+/// and TTL purge.
 class MockChatRepository implements ChatRepository {
   MockChatRepository({
     E2eeService? e2eeService,
     KeyDirectoryRepository? keyDirectory,
-  })  : _e2ee = e2eeService ?? WhistleE2eeService(MemoryKeyStorage()),
-        _keyDirectory = keyDirectory ?? MockKeyDirectoryRepository() {
+    EncryptedMediaService? mediaService,
+  }) : this._internal(
+          e2eeService ?? WhistleE2eeService(MemoryKeyStorage()),
+          keyDirectory ?? MockKeyDirectoryRepository(),
+          mediaService,
+        );
+
+  MockChatRepository._internal(
+    this._e2ee,
+    this._keyDirectory,
+    EncryptedMediaService? mediaService,
+  ) : _media = mediaService ?? MockEncryptedMediaService(_e2ee) {
     _seedInitialData();
   }
 
   final E2eeService _e2ee;
   final KeyDirectoryRepository _keyDirectory;
+  final EncryptedMediaService _media;
   final _uuid = const Uuid();
   final List<Conversation> _conversations = [];
   final Map<String, List<ChatMessage>> _messagesByConversation = {};
@@ -499,6 +521,78 @@ class MockChatRepository implements ChatRepository {
     return message;
   }
 
+  @override
+  Future<ChatMessage> sendMediaMessage({
+    required String conversationId,
+    required AppUser sender,
+    required MediaPayload payload,
+    String caption = '',
+    DisappearingTimer timer = DisappearingTimer.off,
+  }) async {
+    final now = DateTime.now();
+    final expiresAt = timer.seconds != null
+        ? now.add(Duration(seconds: timer.seconds!))
+        : null;
+
+    final uploaded = await _media.encryptAndUpload(
+      conversationId: conversationId,
+      payload: payload,
+    );
+
+    final displayContent = caption.trim().isNotEmpty
+        ? caption.trim()
+        : switch (payload.messageType) {
+            MessageType.image => '[加密圖片] ${payload.fileName}',
+            MessageType.video => '[加密影片] ${payload.fileName}',
+            MessageType.audio => '語音訊息 ${uploaded.formattedDuration}',
+            _ => '[加密檔案] ${payload.fileName}',
+          };
+
+    final metaSummary = payload.messageType == MessageType.audio
+        ? '${uploaded.formattedDuration} • ${uploaded.formattedSize} • XChaCha20 E2EE'
+        : '${uploaded.formattedSize} • XChaCha20 E2EE';
+
+    final key = await _resolveConversationKey(conversationId);
+    final envelope = await _e2ee.encryptText(
+      plaintext: displayContent,
+      sharedSecret: key,
+      conversationId: conversationId,
+    );
+
+    final id = _uuid.v4();
+    _encryptedVault[id] = envelope;
+
+    final message = ChatMessage(
+      id: id,
+      conversationId: conversationId,
+      senderId: sender.id,
+      senderName: sender.displayName,
+      content: displayContent,
+      createdAt: now,
+      type: payload.messageType,
+      status: MessageDeliveryStatus.delivered,
+      expiresAt: expiresAt,
+      attachmentName: payload.fileName,
+      attachmentMeta: metaSummary,
+      attachment: uploaded,
+    );
+
+    _messagesByConversation.putIfAbsent(conversationId, () => []).add(message);
+
+    final index = _conversations.indexWhere((c) => c.id == conversationId);
+    if (index != -1) {
+      _conversations[index] = _conversations[index].copyWith(
+        lastMessagePreview: displayContent,
+        lastMessageAt: now,
+        unreadCount: 0,
+      );
+    }
+
+    _emitMessages(conversationId);
+    _emitConversations();
+    return message;
+  }
+
   /// Injects a message with an explicit expiration time (useful for TTL tests).
   void injectMessageForTest(ChatMessage message) {
     _messagesByConversation
@@ -767,11 +861,14 @@ class SupabaseChatRepository implements ChatRepository {
     this._client, {
     required E2eeService e2eeService,
     required this._keyDirectory,
-  }) : _e2ee = e2eeService;
+    required EncryptedMediaService mediaService,
+  })  : _e2ee = e2eeService,
+        _media = mediaService;
 
   final SupabaseClient _client;
   final E2eeService _e2ee;
   final KeyDirectoryRepository _keyDirectory;
+  final EncryptedMediaService _media;
   final _conversationsController =
       StreamController<List<Conversation>>.broadcast();
   final _onlineController = StreamController<Set<String>>.broadcast();
@@ -1089,6 +1186,65 @@ class SupabaseChatRepository implements ChatRepository {
   }
 
   @override
+  Future<ChatMessage> sendMediaMessage({
+    required String conversationId,
+    required AppUser sender,
+    required MediaPayload payload,
+    String caption = '',
+    DisappearingTimer timer = DisappearingTimer.off,
+  }) async {
+    final uploaded = await _media.encryptAndUpload(
+      conversationId: conversationId,
+      payload: payload,
+    );
+
+    final displayContent = caption.trim().isNotEmpty
+        ? caption.trim()
+        : switch (payload.messageType) {
+            MessageType.image => '[加密圖片] ${payload.fileName}',
+            MessageType.video => '[加密影片] ${payload.fileName}',
+            MessageType.audio => '語音訊息 ${uploaded.formattedDuration}',
+            _ => '[加密檔案] ${payload.fileName}',
+          };
+
+    final sent = await sendMessage(
+      conversationId: conversationId,
+      sender: sender,
+      content: displayContent,
+      type: payload.messageType,
+      timer: timer,
+    );
+
+    await _client.from('attachments').insert({
+      'message_id': sent.id,
+      'storage_path': uploaded.storagePath,
+      'encrypted_file_key': uploaded.encryptedFileKey,
+      'file_nonce': uploaded.fileNonce,
+      'mime_type': uploaded.mimeType,
+      'size_bytes': uploaded.sizeBytes,
+    });
+
+    final metaSummary = payload.messageType == MessageType.audio
+        ? '${uploaded.formattedDuration} • ${uploaded.formattedSize} • XChaCha20 E2EE'
+        : '${uploaded.formattedSize} • XChaCha20 E2EE';
+
+    return ChatMessage(
+      id: sent.id,
+      conversationId: sent.conversationId,
+      senderId: sent.senderId,
+      senderName: sent.senderName,
+      content: sent.content,
+      createdAt: sent.createdAt,
+      type: sent.type,
+      status: sent.status,
+      expiresAt: sent.expiresAt,
+      attachmentName: uploaded.fileName,
+      attachmentMeta: metaSummary,
+      attachment: uploaded,
+    );
+  }
+
+  @override
   Future<int> purgeExpiredMessages() async {
     try {
       final result = await _client.rpc('purge_expired_messages');
@@ -1311,15 +1467,18 @@ final chatRepositoryProvider = Provider<ChatRepository>((ref) {
   final config = ref.watch(appConfigProvider);
   final e2ee = ref.watch(e2eeServiceProvider);
   final keyDirectory = ref.watch(keyDirectoryRepositoryProvider);
+  final mediaService = ref.watch(encryptedMediaServiceProvider);
   final ChatRepository repo = config.isSupabaseConfigured
       ? SupabaseChatRepository(
           Supabase.instance.client,
           e2eeService: e2ee,
           keyDirectory: keyDirectory,
+          mediaService: mediaService,
         )
       : MockChatRepository(
           e2eeService: e2ee,
           keyDirectory: keyDirectory,
+          mediaService: mediaService,
         );
   ref.onDispose(repo.dispose);
   return repo;

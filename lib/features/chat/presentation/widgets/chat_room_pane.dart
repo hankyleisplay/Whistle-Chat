@@ -1,12 +1,17 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:whistle_chat/core/config/app_config.dart';
 import 'package:whistle_chat/core/theme/app_theme.dart';
 import 'package:whistle_chat/features/auth/presentation/auth_controller.dart';
 import 'package:whistle_chat/features/chat/domain/chat_models.dart';
 import 'package:whistle_chat/features/chat/presentation/chat_controller.dart';
 import 'package:whistle_chat/features/chat/presentation/widgets/conversation_info_sheet.dart';
 import 'package:whistle_chat/features/crypto/presentation/crypto_controller.dart';
+import 'package:whistle_chat/features/media/data/media_picker_service.dart';
+import 'package:whistle_chat/features/media/domain/encrypted_media_service.dart';
+import 'package:whistle_chat/features/media/presentation/widgets/encrypted_media_bubble.dart';
+import 'package:whistle_chat/features/media/presentation/widgets/voice_recorder_bar.dart';
 
 class ChatRoomPane extends ConsumerStatefulWidget {
   const ChatRoomPane({
@@ -25,6 +30,7 @@ class ChatRoomPane extends ConsumerStatefulWidget {
 class _ChatRoomPaneState extends ConsumerState<ChatRoomPane> {
   final _messageController = TextEditingController();
   final _scrollController = ScrollController();
+  bool _isRecordingVoice = false;
 
   @override
   void dispose() {
@@ -33,11 +39,7 @@ class _ChatRoomPaneState extends ConsumerState<ChatRoomPane> {
     super.dispose();
   }
 
-  Future<void> _send() async {
-    final text = _messageController.text.trim();
-    if (text.isEmpty) return;
-    _messageController.clear();
-    await ref.read(chatControllerProvider.notifier).sendMessage(text);
+  void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollController.hasClients) {
         _scrollController.animateTo(
@@ -49,6 +51,19 @@ class _ChatRoomPaneState extends ConsumerState<ChatRoomPane> {
     });
   }
 
+  Future<void> _send() async {
+    final text = _messageController.text.trim();
+    if (text.isEmpty) return;
+    _messageController.clear();
+    await ref.read(chatControllerProvider.notifier).sendMessage(text);
+    _scrollToBottom();
+  }
+
+  Future<void> _sendMedia(MediaPayload payload) async {
+    await ref.read(chatControllerProvider.notifier).sendMediaMessage(payload);
+    _scrollToBottom();
+  }
+
   void _openConversationInfo() {
     showModalBottomSheet<void>(
       context: context,
@@ -58,10 +73,87 @@ class _ChatRoomPaneState extends ConsumerState<ChatRoomPane> {
     );
   }
 
+  void _openAttachmentSheet() {
+    final config = ref.read(appConfigProvider);
+    final picker = ref.read(mediaPickerServiceProvider);
+
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  '傳送端對端加密附件',
+                  style: Theme.of(sheetContext).textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                ),
+                const SizedBox(height: 8),
+                ListTile(
+                  leading: const Icon(Icons.image_outlined),
+                  title: const Text('選擇圖片（自動客戶端加密）'),
+                  subtitle: const Text('XChaCha20-Poly1305 + SHA-256 驗證'),
+                  onTap: () async {
+                    Navigator.of(sheetContext).pop();
+                    final payload = await picker.pickImage();
+                    if (payload != null) await _sendMedia(payload);
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.insert_drive_file_outlined),
+                  title: const Text('選擇影片或任意檔案'),
+                  subtitle: const Text('伺服器僅保存密文，絕不留存明文'),
+                  onTap: () async {
+                    Navigator.of(sheetContext).pop();
+                    final payload = await picker.pickAnyFile();
+                    if (payload != null) await _sendMedia(payload);
+                  },
+                ),
+                if (!config.isSupabaseConfigured) ...[
+                  const Divider(),
+                  ListTile(
+                    key: const Key('send_demo_image_option'),
+                    leading: const Icon(Icons.auto_awesome_outlined),
+                    title: const Text('傳送 Demo 加密範例圖片'),
+                    subtitle: const Text('快速體驗客戶端加密上傳與解密預覽'),
+                    onTap: () async {
+                      Navigator.of(sheetContext).pop();
+                      await _sendMedia(
+                        MediaPickerService.createDemoImagePayload(),
+                      );
+                    },
+                  ),
+                  ListTile(
+                    key: const Key('send_demo_file_option'),
+                    leading: const Icon(Icons.description_outlined),
+                    title: const Text('傳送 Demo 加密文字檔'),
+                    subtitle: const Text('附帶 SHA-256 完整性驗證'),
+                    onTap: () async {
+                      Navigator.of(sheetContext).pop();
+                      await _sendMedia(
+                        MediaPickerService.createDemoFilePayload(),
+                      );
+                    },
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   void _showPhaseNotice(String featureName) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('$featureName 將於後續階段接上實機模組。'),
+        content: Text('$featureName 將於 Phase 5 接上實機 WebRTC 模組。'),
         behavior: SnackBarBehavior.floating,
       ),
     );
@@ -312,47 +404,58 @@ class _ChatRoomPaneState extends ConsumerState<ChatRoomPane> {
           ),
           child: SafeArea(
             top: false,
-            child: Row(
-              children: [
-                IconButton(
-                  tooltip: '傳送加密檔案 / 圖片（Phase 4）',
-                  onPressed: () => _showPhaseNotice('加密圖片與檔案傳送'),
-                  icon: const Icon(Icons.attach_file_rounded),
-                ),
-                Expanded(
-                  child: TextField(
-                    key: const Key('message_composer_input'),
-                    controller: _messageController,
-                    minLines: 1,
-                    maxLines: 4,
-                    textInputAction: TextInputAction.send,
-                    onChanged: (value) => ref
-                        .read(chatControllerProvider.notifier)
-                        .notifyComposerChanged(value),
-                    onSubmitted: (_) => _send(),
-                    decoration: const InputDecoration(
-                      hintText: '輸入加密訊息…',
-                    ),
+            child: _isRecordingVoice
+                ? VoiceRecorderBar(
+                    onCancel: () => setState(() => _isRecordingVoice = false),
+                    onComplete: (payload) async {
+                      setState(() => _isRecordingVoice = false);
+                      await _sendMedia(payload);
+                    },
+                  )
+                : Row(
+                    children: [
+                      IconButton(
+                        key: const Key('attach_media_button'),
+                        tooltip: '傳送加密圖片、影片或檔案',
+                        onPressed: _openAttachmentSheet,
+                        icon: const Icon(Icons.attach_file_rounded),
+                      ),
+                      Expanded(
+                        child: TextField(
+                          key: const Key('message_composer_input'),
+                          controller: _messageController,
+                          minLines: 1,
+                          maxLines: 4,
+                          textInputAction: TextInputAction.send,
+                          onChanged: (value) => ref
+                              .read(chatControllerProvider.notifier)
+                              .notifyComposerChanged(value),
+                          onSubmitted: (_) => _send(),
+                          decoration: const InputDecoration(
+                            hintText: '輸入加密訊息…',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      IconButton(
+                        key: const Key('start_voice_recording_button'),
+                        tooltip: '錄製加密語音訊息',
+                        onPressed: () =>
+                            setState(() => _isRecordingVoice = true),
+                        icon: const Icon(Icons.mic_none_rounded),
+                      ),
+                      const SizedBox(width: 4),
+                      FilledButton(
+                        key: const Key('send_message_button'),
+                        onPressed: _send,
+                        style: FilledButton.styleFrom(
+                          shape: const CircleBorder(),
+                          padding: const EdgeInsets.all(12),
+                        ),
+                        child: const Icon(Icons.send_rounded, size: 18),
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(width: 6),
-                IconButton(
-                  tooltip: '錄製語音訊息（Phase 4）',
-                  onPressed: () => _showPhaseNotice('加密語音訊息錄製'),
-                  icon: const Icon(Icons.mic_none_rounded),
-                ),
-                const SizedBox(width: 4),
-                FilledButton(
-                  key: const Key('send_message_button'),
-                  onPressed: _send,
-                  style: FilledButton.styleFrom(
-                    shape: const CircleBorder(),
-                    padding: const EdgeInsets.all(12),
-                  ),
-                  child: const Icon(Icons.send_rounded, size: 18),
-                ),
-              ],
-            ),
           ),
         ),
       ],
@@ -419,6 +522,11 @@ class _MessageBubble extends StatelessWidget {
         ? colorScheme.onPrimary.withValues(alpha: 0.78)
         : colorScheme.onSurfaceVariant;
 
+    final isMedia = message.type == MessageType.image ||
+        message.type == MessageType.audio ||
+        message.type == MessageType.video ||
+        message.type == MessageType.file;
+
     return Align(
       alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
       child: ConstrainedBox(
@@ -450,86 +558,11 @@ class _MessageBubble extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
               ],
-              if (message.type == MessageType.audio)
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.play_circle_fill_rounded,
-                      color: textColor,
-                      size: 28,
-                    ),
-                    const SizedBox(width: 10),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          message.content,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: textColor,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        if (message.attachmentMeta != null)
-                          Text(
-                            message.attachmentMeta!,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: subtleColor,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ],
-                )
-              else if (message.type == MessageType.file)
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: colorScheme.surface.withValues(alpha: 0.2),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.insert_drive_file_outlined,
-                            color: textColor,
-                          ),
-                          const SizedBox(width: 8),
-                          Flexible(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  message.attachmentName ?? 'encrypted-file',
-                                  style: theme.textTheme.labelLarge?.copyWith(
-                                    color: textColor,
-                                  ),
-                                ),
-                                if (message.attachmentMeta != null)
-                                  Text(
-                                    message.attachmentMeta!,
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      color: subtleColor,
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      message.content,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: textColor,
-                      ),
-                    ),
-                  ],
+              if (isMedia)
+                EncryptedMediaBubble(
+                  message: message,
+                  textColor: textColor,
+                  subtleColor: subtleColor,
                 )
               else
                 Text(

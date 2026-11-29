@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:whistle_chat/features/media/domain/encrypted_media_service.dart';
 
 enum ConversationType { direct, group }
 
@@ -88,6 +89,7 @@ class ChatMessage {
     this.expiresAt,
     this.attachmentName,
     this.attachmentMeta,
+    this.attachment,
     this.readByCount = 0,
   });
 
@@ -103,6 +105,7 @@ class ChatMessage {
   final DateTime? expiresAt;
   final String? attachmentName;
   final String? attachmentMeta;
+  final UploadedAttachment? attachment;
   final int readByCount;
 
   bool get isDisappearing => expiresAt != null;
@@ -112,6 +115,7 @@ class ChatMessage {
     String? id,
     MessageDeliveryStatus? status,
     DateTime? expiresAt,
+    UploadedAttachment? attachment,
     int? readByCount,
   }) {
     return ChatMessage(
@@ -127,6 +131,7 @@ class ChatMessage {
       expiresAt: expiresAt ?? this.expiresAt,
       attachmentName: attachmentName,
       attachmentMeta: attachmentMeta,
+      attachment: attachment ?? this.attachment,
       readByCount: readByCount ?? this.readByCount,
     );
   }
