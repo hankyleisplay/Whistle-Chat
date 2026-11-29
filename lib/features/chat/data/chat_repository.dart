@@ -9,7 +9,13 @@ import 'package:whistle_chat/features/chat/domain/chat_models.dart';
 
 abstract class ChatRepository {
   Future<List<Conversation>> fetchConversations();
+  Stream<List<Conversation>> watchConversations();
+
   Future<List<ChatMessage>> fetchMessages(String conversationId);
+  Stream<List<ChatMessage>> watchMessages(String conversationId);
+
+  Future<List<ChatMember>> fetchMembers(String conversationId);
+  Future<List<ChatMember>> searchUsers(String query);
 
   Future<ChatMessage> sendMessage({
     required String conversationId,
@@ -23,6 +29,19 @@ abstract class ChatRepository {
     required AppUser creator,
     required String title,
     required ConversationType type,
+    List<ChatMember> initialMembers = const [],
+  });
+
+  Future<List<ChatMember>> addMember({
+    required String conversationId,
+    required ChatMember member,
+    required AppUser actor,
+  });
+
+  Future<List<ChatMember>> removeMember({
+    required String conversationId,
+    required String userId,
+    required AppUser actor,
   });
 
   Future<Conversation> updateDisappearingTimer({
@@ -30,11 +49,25 @@ abstract class ChatRepository {
     required DisappearingTimer timer,
   });
 
-  Future<void> markAsRead(String conversationId);
+  Future<void> markAsRead(String conversationId, {String? upToMessageId});
+
+  Stream<Set<String>> watchOnlineUserIds();
+  Stream<List<String>> watchTypingUsers(String conversationId);
+
+  Future<void> trackPresence(AppUser user);
+  Future<void> untrackPresence();
+
+  Future<void> setTyping({
+    required String conversationId,
+    required AppUser user,
+    required bool isTyping,
+  });
+
+  void dispose();
 }
 
-/// Rich in-memory mock repository allowing full local preview & testing before
-/// connecting a Supabase cloud project.
+/// Reactive in-memory repository with full Phase 2 features (Realtime streams,
+/// presence, typing indicators, group member management, read receipts).
 class MockChatRepository implements ChatRepository {
   MockChatRepository() {
     _seedInitialData();
@@ -43,6 +76,49 @@ class MockChatRepository implements ChatRepository {
   final _uuid = const Uuid();
   final List<Conversation> _conversations = [];
   final Map<String, List<ChatMessage>> _messagesByConversation = {};
+  final Map<String, List<ChatMember>> _membersByConversation = {};
+  final Set<String> _onlineUserIds = {'user-mina', 'user-kai', 'user-chloe'};
+  final Map<String, Set<String>> _typingByConversation = {};
+
+  final _conversationsController =
+      StreamController<List<Conversation>>.broadcast();
+  final _onlineController = StreamController<Set<String>>.broadcast();
+  final Map<String, StreamController<List<ChatMessage>>> _messageControllers =
+      {};
+  final Map<String, StreamController<List<String>>> _typingControllers = {};
+
+  static const List<ChatMember> _directory = [
+    ChatMember(
+      userId: 'user-mina',
+      username: 'mina_lin',
+      displayName: 'Mina Lin',
+      isOnline: true,
+    ),
+    ChatMember(
+      userId: 'user-kai',
+      username: 'kai_wu',
+      displayName: 'Kai Wu',
+      isOnline: true,
+    ),
+    ChatMember(
+      userId: 'user-alex',
+      username: 'alex_chen',
+      displayName: 'Alex Chen',
+      isOnline: false,
+    ),
+    ChatMember(
+      userId: 'user-chloe',
+      username: 'chloe_tseng',
+      displayName: 'Chloe Tseng',
+      isOnline: true,
+    ),
+    ChatMember(
+      userId: 'user-evan',
+      username: 'evan_hsu',
+      displayName: 'Evan Hsu',
+      isOnline: false,
+    ),
+  ];
 
   void _seedInitialData() {
     final now = DateTime.now();
@@ -61,12 +137,13 @@ class MockChatRepository implements ChatRepository {
         lastMessageAt: now.subtract(const Duration(minutes: 4)),
         unreadCount: 2,
         isOnline: true,
+        peerUserId: 'user-mina',
       ),
       Conversation(
         id: groupId,
         title: 'Whistle 核心開發群',
         type: ConversationType.group,
-        memberCount: 5,
+        memberCount: 4,
         lastMessagePreview: '[加密檔案] architecture-v1.pdf (1.4 MB)',
         lastMessageAt: now.subtract(const Duration(minutes: 28)),
         unreadCount: 1,
@@ -82,8 +159,74 @@ class MockChatRepository implements ChatRepository {
         unreadCount: 0,
         isOnline: false,
         disappearingTimer: DisappearingTimer.fiveMinutes,
+        peerUserId: 'user-alex',
       ),
     ]);
+
+    _membersByConversation[directId] = [
+      const ChatMember(
+        userId: 'demo-user-self',
+        username: 'hank_whistle',
+        displayName: 'Hank',
+        role: MemberRole.owner,
+        isOnline: true,
+      ),
+      const ChatMember(
+        userId: 'user-mina',
+        username: 'mina_lin',
+        displayName: 'Mina Lin',
+        role: MemberRole.member,
+        isOnline: true,
+      ),
+    ];
+
+    _membersByConversation[groupId] = [
+      const ChatMember(
+        userId: 'demo-user-self',
+        username: 'hank_whistle',
+        displayName: 'Hank',
+        role: MemberRole.owner,
+        isOnline: true,
+      ),
+      const ChatMember(
+        userId: 'user-mina',
+        username: 'mina_lin',
+        displayName: 'Mina Lin',
+        role: MemberRole.admin,
+        isOnline: true,
+      ),
+      const ChatMember(
+        userId: 'user-kai',
+        username: 'kai_wu',
+        displayName: 'Kai Wu',
+        role: MemberRole.member,
+        isOnline: true,
+      ),
+      const ChatMember(
+        userId: 'user-alex',
+        username: 'alex_chen',
+        displayName: 'Alex Chen',
+        role: MemberRole.member,
+        isOnline: false,
+      ),
+    ];
+
+    _membersByConversation[privacyId] = [
+      const ChatMember(
+        userId: 'demo-user-self',
+        username: 'hank_whistle',
+        displayName: 'Hank',
+        role: MemberRole.owner,
+        isOnline: true,
+      ),
+      const ChatMember(
+        userId: 'user-alex',
+        username: 'alex_chen',
+        displayName: 'Alex Chen',
+        role: MemberRole.member,
+        isOnline: false,
+      ),
+    ];
 
     _messagesByConversation[directId] = [
       ChatMessage(
@@ -91,7 +234,7 @@ class MockChatRepository implements ChatRepository {
         conversationId: directId,
         senderId: 'user-mina',
         senderName: 'Mina Lin',
-        content: '嗨！Whistle-Chat Phase 1 介面跑起來了嗎？',
+        content: '嗨！Whistle-Chat Phase 2 Realtime 串好了嗎？',
         createdAt: now.subtract(const Duration(minutes: 18)),
       ),
       ChatMessage(
@@ -99,9 +242,10 @@ class MockChatRepository implements ChatRepository {
         conversationId: directId,
         senderId: 'demo-user-self',
         senderName: 'Hank',
-        content: '跑起來了！桌面版雙欄跟手機版自適應都準備好了。',
+        content: '串好了！訊息推送、已讀回執跟 Drift 本地快取都上線了。',
         createdAt: now.subtract(const Duration(minutes: 12)),
         status: MessageDeliveryStatus.read,
+        readByCount: 1,
       ),
       ChatMessage(
         id: 'msg-3',
@@ -167,18 +311,82 @@ class MockChatRepository implements ChatRepository {
     ];
   }
 
-  @override
-  Future<List<Conversation>> fetchConversations() async {
+  List<Conversation> _sortedConversations() {
     final sorted = List<Conversation>.from(_conversations)
       ..sort((a, b) => b.lastMessageAt.compareTo(a.lastMessageAt));
     return sorted;
   }
+
+  void _emitConversations() {
+    if (!_conversationsController.isClosed) {
+      _conversationsController.add(_sortedConversations());
+    }
+  }
+
+  void _emitMessages(String conversationId) {
+    final ctrl = _messageControllers[conversationId];
+    if (ctrl != null && !ctrl.isClosed) {
+      ctrl.add(
+        List<ChatMessage>.unmodifiable(
+          _messagesByConversation[conversationId] ?? const [],
+        ),
+      );
+    }
+  }
+
+  void _emitTyping(String conversationId) {
+    final ctrl = _typingControllers[conversationId];
+    if (ctrl != null && !ctrl.isClosed) {
+      ctrl.add(
+        List<String>.unmodifiable(_typingByConversation[conversationId] ?? const {}),
+      );
+    }
+  }
+
+  @override
+  Future<List<Conversation>> fetchConversations() async =>
+      _sortedConversations();
+
+  @override
+  Stream<List<Conversation>> watchConversations() =>
+      _conversationsController.stream;
 
   @override
   Future<List<ChatMessage>> fetchMessages(String conversationId) async {
     return List<ChatMessage>.unmodifiable(
       _messagesByConversation[conversationId] ?? const [],
     );
+  }
+
+  @override
+  Stream<List<ChatMessage>> watchMessages(String conversationId) {
+    return _messageControllers
+        .putIfAbsent(
+          conversationId,
+          () => StreamController<List<ChatMessage>>.broadcast(),
+        )
+        .stream;
+  }
+
+  @override
+  Future<List<ChatMember>> fetchMembers(String conversationId) async {
+    final members = _membersByConversation[conversationId] ?? const [];
+    return members
+        .map((m) => m.copyWith(isOnline: _onlineUserIds.contains(m.userId)))
+        .toList();
+  }
+
+  @override
+  Future<List<ChatMember>> searchUsers(String query) async {
+    final normalized = query.trim().toLowerCase();
+    return _directory
+        .where((member) {
+          if (normalized.isEmpty) return true;
+          return member.displayName.toLowerCase().contains(normalized) ||
+              member.username.toLowerCase().contains(normalized);
+        })
+        .map((m) => m.copyWith(isOnline: _onlineUserIds.contains(m.userId)))
+        .toList();
   }
 
   @override
@@ -217,7 +425,41 @@ class MockChatRepository implements ChatRepository {
       );
     }
 
+    _emitMessages(conversationId);
+    _emitConversations();
     return message;
+  }
+
+  /// Helper for tests and local demos to inject a simulated remote incoming
+  /// message as if it arrived over Supabase Realtime.
+  void receiveSimulatedMessage({
+    required String conversationId,
+    required String senderId,
+    required String senderName,
+    required String content,
+  }) {
+    final now = DateTime.now();
+    final incoming = ChatMessage(
+      id: _uuid.v4(),
+      conversationId: conversationId,
+      senderId: senderId,
+      senderName: senderName,
+      content: content,
+      createdAt: now,
+      status: MessageDeliveryStatus.delivered,
+    );
+    _messagesByConversation.putIfAbsent(conversationId, () => []).add(incoming);
+
+    final idx = _conversations.indexWhere((c) => c.id == conversationId);
+    if (idx != -1) {
+      _conversations[idx] = _conversations[idx].copyWith(
+        lastMessagePreview: content,
+        lastMessageAt: now,
+        unreadCount: _conversations[idx].unreadCount + 1,
+      );
+    }
+    _emitMessages(conversationId);
+    _emitConversations();
   }
 
   @override
@@ -225,19 +467,38 @@ class MockChatRepository implements ChatRepository {
     required AppUser creator,
     required String title,
     required ConversationType type,
+    List<ChatMember> initialMembers = const [],
   }) async {
     final now = DateTime.now();
     final id = _uuid.v4();
+    final members = <ChatMember>[
+      ChatMember(
+        userId: creator.id,
+        username: creator.username,
+        displayName: creator.displayName,
+        role: MemberRole.owner,
+        isOnline: true,
+      ),
+      ...initialMembers.where((m) => m.userId != creator.id),
+    ];
+
+    final peer = type == ConversationType.direct && members.length >= 2
+        ? members[1]
+        : null;
+
     final conversation = Conversation(
       id: id,
       title: title.trim(),
       type: type,
-      memberCount: type == ConversationType.group ? 3 : 2,
+      memberCount: members.length,
       lastMessagePreview: '已建立加密對話',
       lastMessageAt: now,
-      isOnline: true,
+      isOnline: peer == null ? true : _onlineUserIds.contains(peer.userId),
+      peerUserId: peer?.userId,
     );
+
     _conversations.insert(0, conversation);
+    _membersByConversation[id] = members;
     _messagesByConversation[id] = [
       ChatMessage(
         id: _uuid.v4(),
@@ -251,7 +512,78 @@ class MockChatRepository implements ChatRepository {
         createdAt: now,
       ),
     ];
+    _emitConversations();
+    _emitMessages(id);
     return conversation;
+  }
+
+  @override
+  Future<List<ChatMember>> addMember({
+    required String conversationId,
+    required ChatMember member,
+    required AppUser actor,
+  }) async {
+    final list = _membersByConversation.putIfAbsent(conversationId, () => []);
+    if (!list.any((m) => m.userId == member.userId)) {
+      list.add(member);
+      final idx = _conversations.indexWhere((c) => c.id == conversationId);
+      if (idx != -1) {
+        _conversations[idx] = _conversations[idx].copyWith(
+          memberCount: list.length,
+        );
+      }
+      _messagesByConversation.putIfAbsent(conversationId, () => []).add(
+            ChatMessage(
+              id: _uuid.v4(),
+              conversationId: conversationId,
+              senderId: 'system',
+              senderName: '系統',
+              content: '${actor.displayName} 邀請了 ${member.displayName} 加入群組',
+              type: MessageType.system,
+              createdAt: DateTime.now(),
+            ),
+          );
+      _emitMessages(conversationId);
+      _emitConversations();
+    }
+    return fetchMembers(conversationId);
+  }
+
+  @override
+  Future<List<ChatMember>> removeMember({
+    required String conversationId,
+    required String userId,
+    required AppUser actor,
+  }) async {
+    final list = _membersByConversation[conversationId];
+    if (list != null) {
+      final removedIndex = list.indexWhere((m) => m.userId == userId);
+      if (removedIndex != -1) {
+        final removed = list.removeAt(removedIndex);
+        final idx = _conversations.indexWhere((c) => c.id == conversationId);
+        if (idx != -1) {
+          _conversations[idx] = _conversations[idx].copyWith(
+            memberCount: list.length,
+          );
+        }
+        _messagesByConversation.putIfAbsent(conversationId, () => []).add(
+              ChatMessage(
+                id: _uuid.v4(),
+                conversationId: conversationId,
+                senderId: 'system',
+                senderName: '系統',
+                content: removed.userId == actor.id
+                    ? '${removed.displayName} 已離開群組'
+                    : '${actor.displayName} 已將 ${removed.displayName} 移出群組',
+                type: MessageType.system,
+                createdAt: DateTime.now(),
+              ),
+            );
+        _emitMessages(conversationId);
+        _emitConversations();
+      }
+    }
+    return fetchMembers(conversationId);
   }
 
   @override
@@ -265,27 +597,121 @@ class MockChatRepository implements ChatRepository {
     }
     final updated = _conversations[index].copyWith(disappearingTimer: timer);
     _conversations[index] = updated;
+    _emitConversations();
     return updated;
   }
 
   @override
-  Future<void> markAsRead(String conversationId) async {
+  Future<void> markAsRead(String conversationId, {String? upToMessageId}) async {
     final index = _conversations.indexWhere((c) => c.id == conversationId);
-    if (index != -1) {
+    if (index != -1 && _conversations[index].unreadCount > 0) {
       _conversations[index] = _conversations[index].copyWith(unreadCount: 0);
+      _emitConversations();
+    }
+    final messages = _messagesByConversation[conversationId];
+    if (messages != null) {
+      var changed = false;
+      for (var i = 0; i < messages.length; i++) {
+        if (messages[i].status != MessageDeliveryStatus.read) {
+          messages[i] = messages[i].copyWith(
+            status: MessageDeliveryStatus.read,
+            readByCount: messages[i].readByCount + 1,
+          );
+          changed = true;
+        }
+      }
+      if (changed) _emitMessages(conversationId);
+    }
+  }
+
+  @override
+  Stream<Set<String>> watchOnlineUserIds() => _onlineController.stream;
+
+  @override
+  Stream<List<String>> watchTypingUsers(String conversationId) {
+    return _typingControllers
+        .putIfAbsent(
+          conversationId,
+          () => StreamController<List<String>>.broadcast(),
+        )
+        .stream;
+  }
+
+  @override
+  Future<void> trackPresence(AppUser user) async {
+    _onlineUserIds.add(user.id);
+    if (!_onlineController.isClosed) {
+      _onlineController.add(Set<String>.unmodifiable(_onlineUserIds));
+    }
+  }
+
+  @override
+  Future<void> untrackPresence() async {
+    _onlineUserIds.remove('demo-user-self');
+    if (!_onlineController.isClosed) {
+      _onlineController.add(Set<String>.unmodifiable(_onlineUserIds));
+    }
+  }
+
+  @override
+  Future<void> setTyping({
+    required String conversationId,
+    required AppUser user,
+    required bool isTyping,
+  }) async {
+    final set = _typingByConversation.putIfAbsent(conversationId, () => {});
+    if (isTyping) {
+      set.add(user.displayName);
+    } else {
+      set.remove(user.displayName);
+    }
+    _emitTyping(conversationId);
+  }
+
+  /// Helper for tests / local demo to simulate a peer typing indicator.
+  void setSimulatedPeerTyping({
+    required String conversationId,
+    required String displayName,
+    required bool isTyping,
+  }) {
+    final set = _typingByConversation.putIfAbsent(conversationId, () => {});
+    if (isTyping) {
+      set.add(displayName);
+    } else {
+      set.remove(displayName);
+    }
+    _emitTyping(conversationId);
+  }
+
+  @override
+  void dispose() {
+    _conversationsController.close();
+    _onlineController.close();
+    for (final ctrl in _messageControllers.values) {
+      ctrl.close();
+    }
+    for (final ctrl in _typingControllers.values) {
+      ctrl.close();
     }
   }
 }
 
-/// Supabase-backed chat repository targeting the `conversations` and `messages`
-/// tables defined in `supabase/migrations/20261129000000_initial_schema.sql`.
-///
-/// Phase 2 expands this with Realtime subscriptions and Drift offline caching;
-/// Phase 3 replaces plaintext placeholder envelopes with XChaCha20-Poly1305.
+/// Production repository powered by Supabase PostgreSQL, RLS, RPC, and
+/// Supabase Realtime (Postgres Changes + Presence + Broadcast typing events).
 class SupabaseChatRepository implements ChatRepository {
   SupabaseChatRepository(this._client);
 
   final SupabaseClient _client;
+  final _conversationsController =
+      StreamController<List<Conversation>>.broadcast();
+  final _onlineController = StreamController<Set<String>>.broadcast();
+  final Map<String, StreamController<List<ChatMessage>>> _messageControllers =
+      {};
+  final Map<String, StreamController<List<String>>> _typingControllers = {};
+  final Map<String, RealtimeChannel> _roomChannels = {};
+  final Map<String, Set<String>> _typingByConversation = {};
+  RealtimeChannel? _presenceChannel;
+  Set<String> _onlineUserIds = const {};
 
   @override
   Future<List<Conversation>> fetchConversations() async {
@@ -302,7 +728,7 @@ class SupabaseChatRepository implements ChatRepository {
         id: row['id'] as String,
         title: (row['title'] as String?) ?? '未命名對話',
         type: type,
-        memberCount: type == ConversationType.group ? 2 : 2,
+        memberCount: 2,
         lastMessagePreview: '點此開啟加密對話',
         lastMessageAt: DateTime.tryParse((row['updated_at'] as String?) ?? '') ??
             DateTime.now(),
@@ -314,24 +740,164 @@ class SupabaseChatRepository implements ChatRepository {
   }
 
   @override
+  Stream<List<Conversation>> watchConversations() =>
+      _conversationsController.stream;
+
+  @override
   Future<List<ChatMessage>> fetchMessages(String conversationId) async {
     final rows = await _client
         .from('messages')
-        .select('id, conversation_id, sender_id, message_type, ciphertext, expires_at, created_at')
+        .select(
+          'id, conversation_id, sender_id, message_type, ciphertext, expires_at, created_at, '
+          'profiles:sender_id(display_name), '
+          'message_receipts(read_at)',
+        )
         .eq('conversation_id', conversationId)
         .order('created_at', ascending: true);
 
     return rows.map((row) {
+      final profile = row['profiles'] as Map<String, dynamic>?;
+      final receipts = (row['message_receipts'] as List<dynamic>?) ?? const [];
+      final readCount = receipts
+          .where((r) => (r as Map<String, dynamic>)['read_at'] != null)
+          .length;
+      final senderId = row['sender_id'] as String;
       return ChatMessage(
         id: row['id'] as String,
         conversationId: row['conversation_id'] as String,
-        senderId: row['sender_id'] as String,
-        senderName: (row['sender_id'] as String).substring(0, 6),
+        senderId: senderId,
+        senderName:
+            (profile?['display_name'] as String?) ?? senderId.substring(0, 6),
         content: (row['ciphertext'] as String?) ?? '',
         createdAt: DateTime.tryParse((row['created_at'] as String?) ?? '') ??
             DateTime.now(),
         type: _parseMessageType(row['message_type'] as String?),
+        status: readCount > 0
+            ? MessageDeliveryStatus.read
+            : MessageDeliveryStatus.delivered,
+        readByCount: readCount,
         expiresAt: DateTime.tryParse((row['expires_at'] as String?) ?? ''),
+      );
+    }).toList();
+  }
+
+  @override
+  Stream<List<ChatMessage>> watchMessages(String conversationId) {
+    _ensureRoomChannel(conversationId);
+    return _messageControllers
+        .putIfAbsent(
+          conversationId,
+          () => StreamController<List<ChatMessage>>.broadcast(),
+        )
+        .stream;
+  }
+
+  void _ensureRoomChannel(String conversationId) {
+    if (_roomChannels.containsKey(conversationId)) return;
+
+    final channel = _client.channel('room:$conversationId');
+    channel
+      ..onPostgresChanges(
+        event: PostgresChangeEvent.all,
+        schema: 'public',
+        table: 'messages',
+        filter: PostgresChangeFilter(
+          type: PostgresChangeFilterType.eq,
+          column: 'conversation_id',
+          value: conversationId,
+        ),
+        callback: (_) async {
+          final latest = await fetchMessages(conversationId);
+          final ctrl = _messageControllers[conversationId];
+          if (ctrl != null && !ctrl.isClosed) ctrl.add(latest);
+
+          final convs = await fetchConversations();
+          if (!_conversationsController.isClosed) {
+            _conversationsController.add(convs);
+          }
+        },
+      )
+      ..onPostgresChanges(
+        event: PostgresChangeEvent.all,
+        schema: 'public',
+        table: 'message_receipts',
+        callback: (_) async {
+          final latest = await fetchMessages(conversationId);
+          final ctrl = _messageControllers[conversationId];
+          if (ctrl != null && !ctrl.isClosed) ctrl.add(latest);
+        },
+      )
+      ..onBroadcast(
+        event: 'typing',
+        callback: (payload) {
+          final name = payload['display_name'] as String?;
+          final isTyping = payload['is_typing'] == true;
+          final senderId = payload['user_id'] as String?;
+          if (name == null || senderId == _client.auth.currentUser?.id) return;
+
+          final set =
+              _typingByConversation.putIfAbsent(conversationId, () => {});
+          if (isTyping) {
+            set.add(name);
+          } else {
+            set.remove(name);
+          }
+          final ctrl = _typingControllers[conversationId];
+          if (ctrl != null && !ctrl.isClosed) {
+            ctrl.add(List<String>.unmodifiable(set));
+          }
+        },
+      )
+      ..subscribe();
+
+    _roomChannels[conversationId] = channel;
+  }
+
+  @override
+  Future<List<ChatMember>> fetchMembers(String conversationId) async {
+    final rows = await _client
+        .from('conversation_members')
+        .select(
+          'user_id, role, last_read_message_id, '
+          'profiles:user_id(username, display_name)',
+        )
+        .eq('conversation_id', conversationId);
+
+    return rows.map((row) {
+      final profile = row['profiles'] as Map<String, dynamic>?;
+      final userId = row['user_id'] as String;
+      return ChatMember(
+        userId: userId,
+        username: (profile?['username'] as String?) ?? userId.substring(0, 6),
+        displayName: (profile?['display_name'] as String?) ?? 'Whistle User',
+        role: _parseRole(row['role'] as String?),
+        isOnline: _onlineUserIds.contains(userId),
+        lastReadMessageId: row['last_read_message_id'] as String?,
+      );
+    }).toList();
+  }
+
+  @override
+  Future<List<ChatMember>> searchUsers(String query) async {
+    final trimmed = query.trim();
+    final rows = trimmed.isEmpty
+        ? await _client
+            .from('profiles')
+            .select('id, username, display_name')
+            .limit(20)
+        : await _client
+            .from('profiles')
+            .select('id, username, display_name')
+            .or('username.ilike.%$trimmed%,display_name.ilike.%$trimmed%')
+            .limit(20);
+
+    return rows.map((row) {
+      final id = row['id'] as String;
+      return ChatMember(
+        userId: id,
+        username: (row['username'] as String?) ?? '',
+        displayName: (row['display_name'] as String?) ?? '',
+        isOnline: _onlineUserIds.contains(id),
       );
     }).toList();
   }
@@ -349,7 +915,7 @@ class SupabaseChatRepository implements ChatRepository {
         ? now.add(Duration(seconds: timer.seconds!))
         : null;
 
-    // Phase 3 will encrypt `content` with XChaCha20-Poly1305 and populate a real random nonce.
+    // Phase 3 encrypts `content` with XChaCha20-Poly1305 and populates a real nonce.
     final inserted = await _client
         .from('messages')
         .insert({
@@ -357,7 +923,7 @@ class SupabaseChatRepository implements ChatRepository {
           'sender_id': sender.id,
           'message_type': type.name,
           'ciphertext': content.trim(),
-          'nonce': 'phase1-pending-e2ee',
+          'nonce': 'phase2-pending-e2ee',
           'expires_at': expiresAt?.toIso8601String(),
         })
         .select()
@@ -382,6 +948,7 @@ class SupabaseChatRepository implements ChatRepository {
     required AppUser creator,
     required String title,
     required ConversationType type,
+    List<ChatMember> initialMembers = const [],
   }) async {
     final inserted = await _client
         .from('conversations')
@@ -400,14 +967,51 @@ class SupabaseChatRepository implements ChatRepository {
       'role': 'owner',
     });
 
+    for (final member in initialMembers) {
+      if (member.userId == creator.id) continue;
+      await _client.from('conversation_members').insert({
+        'conversation_id': convId,
+        'user_id': member.userId,
+        'role': 'member',
+      });
+    }
+
     return Conversation(
       id: convId,
       title: title.trim(),
       type: type,
-      memberCount: 1,
+      memberCount: initialMembers.length + 1,
       lastMessagePreview: '已建立加密對話',
       lastMessageAt: DateTime.now(),
     );
+  }
+
+  @override
+  Future<List<ChatMember>> addMember({
+    required String conversationId,
+    required ChatMember member,
+    required AppUser actor,
+  }) async {
+    await _client.from('conversation_members').upsert({
+      'conversation_id': conversationId,
+      'user_id': member.userId,
+      'role': 'member',
+    });
+    return fetchMembers(conversationId);
+  }
+
+  @override
+  Future<List<ChatMember>> removeMember({
+    required String conversationId,
+    required String userId,
+    required AppUser actor,
+  }) async {
+    await _client
+        .from('conversation_members')
+        .delete()
+        .eq('conversation_id', conversationId)
+        .eq('user_id', userId);
+    return fetchMembers(conversationId);
   }
 
   @override
@@ -436,8 +1040,81 @@ class SupabaseChatRepository implements ChatRepository {
   }
 
   @override
-  Future<void> markAsRead(String conversationId) async {
-    // Wired to `message_receipts` and `last_read_message_id` in Phase 2.
+  Future<void> markAsRead(String conversationId, {String? upToMessageId}) async {
+    await _client.rpc(
+      'mark_conversation_read',
+      params: {
+        'target_conversation_id': conversationId,
+        'up_to_message_id': upToMessageId,
+      },
+    );
+  }
+
+  @override
+  Stream<Set<String>> watchOnlineUserIds() => _onlineController.stream;
+
+  @override
+  Stream<List<String>> watchTypingUsers(String conversationId) {
+    _ensureRoomChannel(conversationId);
+    return _typingControllers
+        .putIfAbsent(
+          conversationId,
+          () => StreamController<List<String>>.broadcast(),
+        )
+        .stream;
+  }
+
+  @override
+  Future<void> trackPresence(AppUser user) async {
+    _presenceChannel ??= _client.channel('whistle:presence');
+    final channel = _presenceChannel!;
+    channel.onPresenceSync((_) {
+      final online = <String>{};
+      for (final presenceState in channel.presenceState()) {
+        for (final presence in presenceState.presences) {
+          final uid = presence.payload['user_id'] as String?;
+          if (uid != null) online.add(uid);
+        }
+      }
+      _onlineUserIds = online;
+      if (!_onlineController.isClosed) {
+        _onlineController.add(Set<String>.unmodifiable(online));
+      }
+    }).subscribe((status, _) async {
+      if (status == RealtimeSubscribeStatus.subscribed) {
+        await channel.track({
+          'user_id': user.id,
+          'display_name': user.displayName,
+          'online_at': DateTime.now().toUtc().toIso8601String(),
+        });
+      }
+    });
+  }
+
+  @override
+  Future<void> untrackPresence() async {
+    if (_presenceChannel != null) {
+      await _presenceChannel!.untrack();
+      await _client.removeChannel(_presenceChannel!);
+      _presenceChannel = null;
+    }
+  }
+
+  @override
+  Future<void> setTyping({
+    required String conversationId,
+    required AppUser user,
+    required bool isTyping,
+  }) async {
+    _ensureRoomChannel(conversationId);
+    await _roomChannels[conversationId]?.sendBroadcastMessage(
+      event: 'typing',
+      payload: {
+        'user_id': user.id,
+        'display_name': user.displayName,
+        'is_typing': isTyping,
+      },
+    );
   }
 
   MessageType _parseMessageType(String? raw) {
@@ -446,12 +1123,40 @@ class SupabaseChatRepository implements ChatRepository {
       orElse: () => MessageType.text,
     );
   }
+
+  MemberRole _parseRole(String? raw) {
+    return MemberRole.values.firstWhere(
+      (value) => value.name == raw,
+      orElse: () => MemberRole.member,
+    );
+  }
+
+  @override
+  void dispose() {
+    for (final channel in _roomChannels.values) {
+      _client.removeChannel(channel);
+    }
+    _roomChannels.clear();
+    if (_presenceChannel != null) {
+      _client.removeChannel(_presenceChannel!);
+      _presenceChannel = null;
+    }
+    _conversationsController.close();
+    _onlineController.close();
+    for (final ctrl in _messageControllers.values) {
+      ctrl.close();
+    }
+    for (final ctrl in _typingControllers.values) {
+      ctrl.close();
+    }
+  }
 }
 
 final chatRepositoryProvider = Provider<ChatRepository>((ref) {
   final config = ref.watch(appConfigProvider);
-  if (config.isSupabaseConfigured) {
-    return SupabaseChatRepository(Supabase.instance.client);
-  }
-  return MockChatRepository();
+  final ChatRepository repo = config.isSupabaseConfigured
+      ? SupabaseChatRepository(Supabase.instance.client)
+      : MockChatRepository();
+  ref.onDispose(repo.dispose);
+  return repo;
 });
