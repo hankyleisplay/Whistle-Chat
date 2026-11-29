@@ -5,6 +5,7 @@ import 'package:whistle_chat/core/config/app_config.dart';
 import 'package:whistle_chat/core/theme/app_theme.dart';
 import 'package:whistle_chat/core/theme/theme_controller.dart';
 import 'package:whistle_chat/features/auth/presentation/auth_controller.dart';
+import 'package:whistle_chat/features/call/presentation/call_controller.dart';
 import 'package:whistle_chat/features/crypto/domain/e2ee_service.dart';
 import 'package:whistle_chat/features/crypto/presentation/crypto_controller.dart';
 
@@ -444,6 +445,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   ),
                 ),
               ),
+              const SizedBox(height: 16),
+              _WebRtcIceCard(),
               const SizedBox(height: 20),
               OutlinedButton.icon(
                 onPressed: () =>
@@ -465,3 +468,116 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
   }
 }
+
+class _WebRtcIceCard extends ConsumerStatefulWidget {
+  @override
+  ConsumerState<_WebRtcIceCard> createState() => _WebRtcIceCardState();
+}
+
+class _WebRtcIceCardState extends ConsumerState<_WebRtcIceCard> {
+  late final TextEditingController _turnUrlController;
+  late final TextEditingController _turnUserController;
+  late final TextEditingController _turnCredController;
+
+  @override
+  void initState() {
+    super.initState();
+    final ice = ref.read(iceServerSettingsProvider);
+    _turnUrlController = TextEditingController(text: ice.turnUrl);
+    _turnUserController = TextEditingController(text: ice.turnUsername);
+    _turnCredController = TextEditingController(text: ice.turnCredential);
+  }
+
+  @override
+  void dispose() {
+    _turnUrlController.dispose();
+    _turnUserController.dispose();
+    _turnCredController.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    ref.read(iceServerSettingsProvider.notifier).updateTurn(
+          turnUrl: _turnUrlController.text,
+          turnUsername: _turnUserController.text,
+          turnCredential: _turnCredController.text,
+        );
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('已更新 WebRTC STUN / TURN 中繼伺服器設定'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ice = ref.watch(iceServerSettingsProvider);
+    final theme = Theme.of(context);
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.settings_input_antenna_rounded),
+                const SizedBox(width: 8),
+                Text(
+                  'WebRTC 通話網路（STUN / TURN）',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '預設 STUN：${ice.stunUrls.join(', ')}',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _turnUrlController,
+              decoration: const InputDecoration(
+                labelText: '自訂 TURN 伺服器（選填，例如 turn:turn.example.com:3478）',
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _turnUserController,
+                    decoration: const InputDecoration(labelText: 'TURN 帳號'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextField(
+                    controller: _turnCredController,
+                    obscureText: true,
+                    decoration: const InputDecoration(labelText: 'TURN 密碼'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton.tonal(
+                onPressed: _save,
+                child: const Text('儲存 TURN 設定'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
