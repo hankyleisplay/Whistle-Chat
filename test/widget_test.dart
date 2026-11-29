@@ -122,6 +122,23 @@ void main() {
       await tester.tap(find.byIcon(Icons.close_rounded));
       await tester.pumpAndSettle();
 
+      // Start a WebRTC encrypted video call, simulate peer accept, toggle mute, and hang up.
+      await tester.tap(find.byKey(const Key('start_video_call_button')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('active_call_overlay')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('demo_accept_call_button')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('DTLS-SRTP 端對端加密通話中'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('toggle_mute_button')));
+      await tester.pumpAndSettle();
+      expect(find.text('已靜音'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('hang_up_call_button')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('active_call_overlay')), findsNothing);
+
       // Navigate to Settings and check live Ed25519 key fingerprint.
       await tester.tap(find.text('設定'));
       await tester.pumpAndSettle();

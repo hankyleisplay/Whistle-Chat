@@ -4,6 +4,8 @@ import 'package:intl/intl.dart';
 import 'package:whistle_chat/core/config/app_config.dart';
 import 'package:whistle_chat/core/theme/app_theme.dart';
 import 'package:whistle_chat/features/auth/presentation/auth_controller.dart';
+import 'package:whistle_chat/features/call/domain/call_models.dart';
+import 'package:whistle_chat/features/call/presentation/call_controller.dart';
 import 'package:whistle_chat/features/chat/domain/chat_models.dart';
 import 'package:whistle_chat/features/chat/presentation/chat_controller.dart';
 import 'package:whistle_chat/features/chat/presentation/widgets/conversation_info_sheet.dart';
@@ -147,15 +149,6 @@ class _ChatRoomPaneState extends ConsumerState<ChatRoomPane> {
           ),
         );
       },
-    );
-  }
-
-  void _showPhaseNotice(String featureName) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('$featureName 將於 Phase 5 接上實機 WebRTC 模組。'),
-        behavior: SnackBarBehavior.floating,
-      ),
     );
   }
 
@@ -304,13 +297,27 @@ class _ChatRoomPaneState extends ConsumerState<ChatRoomPane> {
                     .toList(),
               ),
               IconButton(
-                tooltip: '語音通話（Phase 5 WebRTC）',
-                onPressed: () => _showPhaseNotice('WebRTC 加密語音通話'),
+                key: const Key('start_voice_call_button'),
+                tooltip: '開始加密語音通話（WebRTC）',
+                onPressed: () => ref
+                    .read(callControllerProvider.notifier)
+                    .startOutgoingCall(
+                      conversationId: conversation.id,
+                      peerDisplayName: conversation.title,
+                      kind: CallKind.voice,
+                    ),
                 icon: const Icon(Icons.call_outlined),
               ),
               IconButton(
-                tooltip: '視訊通話（Phase 5 WebRTC）',
-                onPressed: () => _showPhaseNotice('WebRTC 加密視訊通話'),
+                key: const Key('start_video_call_button'),
+                tooltip: '開始加密視訊通話（WebRTC）',
+                onPressed: () => ref
+                    .read(callControllerProvider.notifier)
+                    .startOutgoingCall(
+                      conversationId: conversation.id,
+                      peerDisplayName: conversation.title,
+                      kind: CallKind.video,
+                    ),
                 icon: const Icon(Icons.videocam_outlined),
               ),
               IconButton(
