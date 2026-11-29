@@ -5,6 +5,7 @@ import 'package:whistle_chat/core/theme/app_theme.dart';
 import 'package:whistle_chat/features/auth/presentation/auth_controller.dart';
 import 'package:whistle_chat/features/chat/domain/chat_models.dart';
 import 'package:whistle_chat/features/chat/presentation/chat_controller.dart';
+import 'package:whistle_chat/features/chat/presentation/widgets/conversation_info_sheet.dart';
 
 class ChatRoomPane extends ConsumerStatefulWidget {
   const ChatRoomPane({
@@ -47,6 +48,15 @@ class _ChatRoomPaneState extends ConsumerState<ChatRoomPane> {
     });
   }
 
+  void _openConversationInfo() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => const ConversationInfoSheet(),
+    );
+  }
+
   void _showPhaseNotice(String featureName) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -61,6 +71,7 @@ class _ChatRoomPaneState extends ConsumerState<ChatRoomPane> {
     final state = ref.watch(chatControllerProvider);
     final currentUser = ref.watch(authControllerProvider).user;
     final conversation = state.selectedConversation;
+    final typingUsers = state.activeTypingUsers;
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
 
@@ -153,13 +164,19 @@ class _ChatRoomPaneState extends ConsumerState<ChatRoomPane> {
                       ],
                     ),
                     Text(
-                      conversation.type == ConversationType.group
-                          ? '${conversation.memberCount} 位成員 • 端對端加密'
-                          : (conversation.isOnline ? '線上 • 端對端加密' : '離線 • 端對端加密'),
+                      typingUsers.isNotEmpty
+                          ? '${typingUsers.join('、')} 正在輸入中…'
+                          : conversation.type == ConversationType.group
+                              ? '${conversation.memberCount} 位成員 • 端對端加密'
+                              : (conversation.isOnline
+                                  ? '線上 • 端對端加密'
+                                  : '離線 • 端對端加密'),
                       style: theme.textTheme.labelSmall?.copyWith(
-                        color: conversation.isOnline
-                            ? AppTheme.onlineGreen
-                            : colorScheme.onSurfaceVariant,
+                        color: typingUsers.isNotEmpty
+                            ? colorScheme.primary
+                            : conversation.isOnline
+                                ? AppTheme.onlineGreen
+                                : colorScheme.onSurfaceVariant,
                       ),
                     ),
                   ],
@@ -196,6 +213,12 @@ class _ChatRoomPaneState extends ConsumerState<ChatRoomPane> {
                 onPressed: () => _showPhaseNotice('WebRTC 加密視訊通話'),
                 icon: const Icon(Icons.videocam_outlined),
               ),
+              IconButton(
+                key: const Key('conversation_info_button'),
+                tooltip: '成員與對話資訊',
+                onPressed: _openConversationInfo,
+                icon: const Icon(Icons.info_outline_rounded),
+              ),
             ],
           ),
         ),
@@ -230,16 +253,45 @@ class _ChatRoomPaneState extends ConsumerState<ChatRoomPane> {
             itemCount: messages.length,
             itemBuilder: (context, index) {
               final message = messages[index];
-              final isMe = currentUser != null && message.senderId == currentUser.id;
+              final isMe =
+                  currentUser != null && message.senderId == currentUser.id;
               return _MessageBubble(
                 message: message,
                 isMe: isMe,
+                isGroup: conversation.type == ConversationType.group,
                 showSenderName:
                     conversation.type == ConversationType.group && !isMe,
+                onRetry: message.status == MessageDeliveryStatus.failed
+                    ? () => ref
+                        .read(chatControllerProvider.notifier)
+                        .retryFailedMessage(message)
+                    : null,
               );
             },
           ),
         ),
+        if (typingUsers.isNotEmpty)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
+            color: colorScheme.surfaceContainerLow,
+            child: Row(
+              children: [
+                Icon(
+                  Icons.more_horiz_rounded,
+                  size: 16,
+                  color: colorScheme.primary,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  '${typingUsers.join('、')} 正在輸入中…',
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: colorScheme.primary,
+                  ),
+                ),
+              ],
+            ),
+          ),
         Container(
           padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
           decoration: BoxDecoration(
@@ -266,6 +318,9 @@ class _ChatRoomPaneState extends ConsumerState<ChatRoomPane> {
                     minLines: 1,
                     maxLines: 4,
                     textInputAction: TextInputAction.send,
+                    onChanged: (value) => ref
+                        .read(chatControllerProvider.notifier)
+                        .notifyComposerChanged(value),
                     onSubmitted: (_) => _send(),
                     decoration: const InputDecoration(
                       hintText: '輸入加密訊息…',
@@ -301,12 +356,26 @@ class _MessageBubble extends StatelessWidget {
   const _MessageBubble({
     required this.message,
     required this.isMe,
+    required this.isGroup,
     required this.showSenderName,
+    this.onRetry,
   });
 
   final ChatMessage message;
   final bool isMe;
+  final bool isGroup;
   final bool showSenderName;
+  final VoidCallback? onRetry;
+
+  IconData _statusIcon(MessageDeliveryStatus status) {
+    return switch (status) {
+      MessageDeliveryStatus.sending => Icons.schedule_rounded,
+      MessageDeliveryStatus.sent => Icons.done_rounded,
+      MessageDeliveryStatus.delivered => Icons.done_all_rounded,
+      MessageDeliveryStatus.read => Icons.done_all_rounded,
+      MessageDeliveryStatus.failed => Icons.error_outline_rounded,
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -335,9 +404,8 @@ class _MessageBubble extends StatelessWidget {
       );
     }
 
-    final bubbleColor = isMe
-        ? colorScheme.primary
-        : colorScheme.surfaceContainerHigh;
+    final bubbleColor =
+        isMe ? colorScheme.primary : colorScheme.surfaceContainerHigh;
     final textColor = isMe ? colorScheme.onPrimary : colorScheme.onSurface;
     final subtleColor = isMe
         ? colorScheme.onPrimary.withValues(alpha: 0.78)
@@ -351,7 +419,9 @@ class _MessageBubble extends StatelessWidget {
           margin: const EdgeInsets.only(bottom: 10),
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: BoxDecoration(
-            color: bubbleColor,
+            color: message.isOptimistic
+                ? bubbleColor.withValues(alpha: 0.8)
+                : bubbleColor,
             borderRadius: BorderRadius.only(
               topLeft: const Radius.circular(18),
               topRight: const Radius.circular(18),
@@ -376,7 +446,11 @@ class _MessageBubble extends StatelessWidget {
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.play_circle_fill_rounded, color: textColor, size: 28),
+                    Icon(
+                      Icons.play_circle_fill_rounded,
+                      color: textColor,
+                      size: 28,
+                    ),
                     const SizedBox(width: 10),
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -412,7 +486,10 @@ class _MessageBubble extends StatelessWidget {
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.insert_drive_file_outlined, color: textColor),
+                          Icon(
+                            Icons.insert_drive_file_outlined,
+                            color: textColor,
+                          ),
                           const SizedBox(width: 8),
                           Flexible(
                             child: Column(
@@ -440,7 +517,9 @@ class _MessageBubble extends StatelessWidget {
                     const SizedBox(height: 6),
                     Text(
                       message.content,
-                      style: theme.textTheme.bodyMedium?.copyWith(color: textColor),
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: textColor,
+                      ),
                     ),
                   ],
                 )
@@ -467,12 +546,39 @@ class _MessageBubble extends StatelessWidget {
                   if (isMe) ...[
                     const SizedBox(width: 4),
                     Icon(
-                      message.status == MessageDeliveryStatus.read
-                          ? Icons.done_all_rounded
-                          : Icons.done_rounded,
+                      _statusIcon(message.status),
                       size: 14,
-                      color: subtleColor,
+                      color: message.status == MessageDeliveryStatus.failed
+                          ? colorScheme.errorContainer
+                          : message.status == MessageDeliveryStatus.read
+                              ? Colors.lightGreenAccent
+                              : subtleColor,
                     ),
+                    if (message.status == MessageDeliveryStatus.read &&
+                        isGroup &&
+                        message.readByCount > 0) ...[
+                      const SizedBox(width: 3),
+                      Text(
+                        '已讀 ${message.readByCount}',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: subtleColor,
+                          fontSize: 10,
+                        ),
+                      ),
+                    ],
+                    if (onRetry != null) ...[
+                      const SizedBox(width: 6),
+                      InkWell(
+                        onTap: onRetry,
+                        child: Text(
+                          '重試',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: colorScheme.errorContainer,
+                            decoration: TextDecoration.underline,
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ],
               ),

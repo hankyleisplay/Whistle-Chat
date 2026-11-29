@@ -2,9 +2,11 @@ import 'package:flutter/foundation.dart';
 
 enum ConversationType { direct, group }
 
+enum MemberRole { owner, admin, member }
+
 enum MessageType { text, image, video, audio, file, system }
 
-enum MessageDeliveryStatus { sending, sent, delivered, read }
+enum MessageDeliveryStatus { sending, sent, delivered, read, failed }
 
 enum DisappearingTimer {
   off(null, '關閉'),
@@ -26,6 +28,52 @@ enum DisappearingTimer {
 }
 
 @immutable
+class ChatMember {
+  const ChatMember({
+    required this.userId,
+    required this.username,
+    required this.displayName,
+    this.role = MemberRole.member,
+    this.isOnline = false,
+    this.lastReadMessageId,
+  });
+
+  final String userId;
+  final String username;
+  final String displayName;
+  final MemberRole role;
+  final bool isOnline;
+  final String? lastReadMessageId;
+
+  String get initials {
+    final trimmed = displayName.trim();
+    if (trimmed.isEmpty) return 'W';
+    return String.fromCharCodes(trimmed.runes.take(2)).toUpperCase();
+  }
+
+  String get roleLabel => switch (role) {
+        MemberRole.owner => '建立者',
+        MemberRole.admin => '管理員',
+        MemberRole.member => '成員',
+      };
+
+  ChatMember copyWith({
+    MemberRole? role,
+    bool? isOnline,
+    String? lastReadMessageId,
+  }) {
+    return ChatMember(
+      userId: userId,
+      username: username,
+      displayName: displayName,
+      role: role ?? this.role,
+      isOnline: isOnline ?? this.isOnline,
+      lastReadMessageId: lastReadMessageId ?? this.lastReadMessageId,
+    );
+  }
+}
+
+@immutable
 class ChatMessage {
   const ChatMessage({
     required this.id,
@@ -40,6 +88,7 @@ class ChatMessage {
     this.expiresAt,
     this.attachmentName,
     this.attachmentMeta,
+    this.readByCount = 0,
   });
 
   final String id;
@@ -54,15 +103,19 @@ class ChatMessage {
   final DateTime? expiresAt;
   final String? attachmentName;
   final String? attachmentMeta;
+  final int readByCount;
 
   bool get isDisappearing => expiresAt != null;
+  bool get isOptimistic => status == MessageDeliveryStatus.sending;
 
   ChatMessage copyWith({
+    String? id,
     MessageDeliveryStatus? status,
     DateTime? expiresAt,
+    int? readByCount,
   }) {
     return ChatMessage(
-      id: id,
+      id: id ?? this.id,
       conversationId: conversationId,
       senderId: senderId,
       senderName: senderName,
@@ -74,6 +127,7 @@ class ChatMessage {
       expiresAt: expiresAt ?? this.expiresAt,
       attachmentName: attachmentName,
       attachmentMeta: attachmentMeta,
+      readByCount: readByCount ?? this.readByCount,
     );
   }
 }
@@ -91,6 +145,7 @@ class Conversation {
     this.isOnline = false,
     this.isEncrypted = true,
     this.disappearingTimer = DisappearingTimer.off,
+    this.peerUserId,
   });
 
   final String id;
@@ -103,6 +158,7 @@ class Conversation {
   final bool isOnline;
   final bool isEncrypted;
   final DisappearingTimer disappearingTimer;
+  final String? peerUserId;
 
   String get initials {
     final trimmed = title.trim();
@@ -119,6 +175,7 @@ class Conversation {
     bool? isOnline,
     bool? isEncrypted,
     DisappearingTimer? disappearingTimer,
+    String? peerUserId,
   }) {
     return Conversation(
       id: id,
@@ -131,6 +188,7 @@ class Conversation {
       isOnline: isOnline ?? this.isOnline,
       isEncrypted: isEncrypted ?? this.isEncrypted,
       disappearingTimer: disappearingTimer ?? this.disappearingTimer,
+      peerUserId: peerUserId ?? this.peerUserId,
     );
   }
 }

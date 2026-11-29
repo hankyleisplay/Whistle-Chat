@@ -3,27 +3,35 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:whistle_chat/app/app.dart';
 import 'package:whistle_chat/core/config/app_config.dart';
+import 'package:whistle_chat/features/chat/data/chat_repository.dart';
+import 'package:whistle_chat/features/chat/data/local_chat_cache.dart';
 
 void main() {
-  Widget buildTestApp() {
+  Widget buildTestApp({MockChatRepository? mockRepo}) {
     return ProviderScope(
       overrides: [
         appConfigProvider.overrideWithValue(
           const AppConfig(supabaseUrl: '', supabaseAnonKey: ''),
         ),
+        chatCacheStoreProvider.overrideWithValue(MemoryChatCacheStore()),
+        if (mockRepo != null)
+          chatRepositoryProvider.overrideWithValue(mockRepo),
       ],
       child: const WhistleChatApp(),
     );
   }
 
-  testWidgets('Desktop flow: demo sign-in -> send message -> open settings', (
+  testWidgets('Desktop flow: demo sign-in -> send message -> typing -> settings', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1280, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(buildTestApp());
+    final mockRepo = MockChatRepository();
+    addTearDown(mockRepo.dispose);
+
+    await tester.pumpWidget(buildTestApp(mockRepo: mockRepo));
     await tester.pumpAndSettle();
 
     expect(find.text('Whistle-Chat'), findsOneWidget);
@@ -36,6 +44,22 @@ void main() {
     expect(find.text('Mina Lin'), findsWidgets);
     expect(find.byKey(const Key('message_composer_input')), findsOneWidget);
 
+    // Simulated peer typing indicator appears live in room header & footer.
+    mockRepo.setSimulatedPeerTyping(
+      conversationId: 'conv-direct-mina',
+      displayName: 'Mina Lin',
+      isTyping: true,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Mina Lin 正在輸入中…'), findsWidgets);
+
+    mockRepo.setSimulatedPeerTyping(
+      conversationId: 'conv-direct-mina',
+      displayName: 'Mina Lin',
+      isTyping: false,
+    );
+    await tester.pumpAndSettle();
+
     await tester.enterText(
       find.byKey(const Key('message_composer_input')),
       'Hello Whistle-Chat!',
@@ -45,7 +69,22 @@ void main() {
 
     expect(find.text('Hello Whistle-Chat!'), findsWidgets);
 
-    // Navigate to Settings via NavigationRail.
+    // Open group chat and invite a new member via ConversationInfoSheet.
+    await tester.tap(find.text('Whistle 核心開發群'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('conversation_info_button')));
+    await tester.pumpAndSettle();
+    expect(find.text('邀請新成員'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('invite_user_user-chloe')));
+    await tester.pumpAndSettle();
+    expect(find.text('Chloe Tseng'), findsWidgets);
+
+    // Close modal and navigate to Settings via NavigationRail.
+    await tester.tap(find.byIcon(Icons.close_rounded));
+    await tester.pumpAndSettle();
+
     await tester.tap(find.text('設定'));
     await tester.pumpAndSettle();
     expect(find.text('設定與隱私'), findsOneWidget);

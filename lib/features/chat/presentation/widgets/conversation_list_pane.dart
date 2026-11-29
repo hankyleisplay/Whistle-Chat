@@ -21,6 +21,14 @@ class ConversationListPane extends ConsumerWidget {
   ) async {
     final titleController = TextEditingController();
     var selectedType = ConversationType.direct;
+    final availableContacts =
+        await ref.read(chatControllerProvider.notifier).searchUsers('');
+    final selectedMemberIds = <String>{};
+
+    if (!context.mounted) {
+      titleController.dispose();
+      return;
+    }
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -29,42 +37,98 @@ class ConversationListPane extends ConsumerWidget {
           builder: (context, setState) {
             return AlertDialog(
               title: const Text('建立新加密對話'),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SegmentedButton<ConversationType>(
-                    segments: const [
-                      ButtonSegment(
-                        value: ConversationType.direct,
-                        label: Text('一對一私訊'),
-                        icon: Icon(Icons.person_outline_rounded),
+              content: SizedBox(
+                width: 360,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SegmentedButton<ConversationType>(
+                        segments: const [
+                          ButtonSegment(
+                            value: ConversationType.direct,
+                            label: Text('一對一私訊'),
+                            icon: Icon(Icons.person_outline_rounded),
+                          ),
+                          ButtonSegment(
+                            value: ConversationType.group,
+                            label: Text('加密群組'),
+                            icon: Icon(Icons.group_outlined),
+                          ),
+                        ],
+                        selected: {selectedType},
+                        onSelectionChanged: (values) {
+                          setState(() {
+                            selectedType = values.first;
+                            if (selectedType == ConversationType.direct &&
+                                selectedMemberIds.length > 1) {
+                              final first = selectedMemberIds.first;
+                              selectedMemberIds
+                                ..clear()
+                                ..add(first);
+                            }
+                          });
+                        },
                       ),
-                      ButtonSegment(
-                        value: ConversationType.group,
-                        label: Text('加密群組'),
-                        icon: Icon(Icons.group_outlined),
+                      const SizedBox(height: 16),
+                      TextField(
+                        controller: titleController,
+                        autofocus: true,
+                        decoration: InputDecoration(
+                          labelText: selectedType == ConversationType.group
+                              ? '群組名稱'
+                              : '對話顯示名稱（或直接點選下方聯絡人）',
+                          hintText: selectedType == ConversationType.group
+                              ? '例如：產品設計討論群'
+                              : '例如：Chloe Tseng',
+                        ),
                       ),
+                      if (availableContacts.isNotEmpty) ...[
+                        const SizedBox(height: 14),
+                        Text(
+                          selectedType == ConversationType.group
+                              ? '選擇初始成員'
+                              : '選擇聯絡人',
+                          style: Theme.of(context).textTheme.labelMedium,
+                        ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: availableContacts.map((contact) {
+                            final picked =
+                                selectedMemberIds.contains(contact.userId);
+                            return FilterChip(
+                              label: Text(contact.displayName),
+                              selected: picked,
+                              onSelected: (value) {
+                                setState(() {
+                                  if (selectedType == ConversationType.direct) {
+                                    selectedMemberIds.clear();
+                                    if (value) {
+                                      selectedMemberIds.add(contact.userId);
+                                      if (titleController.text.trim().isEmpty) {
+                                        titleController.text =
+                                            contact.displayName;
+                                      }
+                                    }
+                                  } else {
+                                    if (value) {
+                                      selectedMemberIds.add(contact.userId);
+                                    } else {
+                                      selectedMemberIds.remove(contact.userId);
+                                    }
+                                  }
+                                });
+                              },
+                            );
+                          }).toList(),
+                        ),
+                      ],
                     ],
-                    selected: {selectedType},
-                    onSelectionChanged: (values) {
-                      setState(() => selectedType = values.first);
-                    },
                   ),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: titleController,
-                    autofocus: true,
-                    decoration: InputDecoration(
-                      labelText: selectedType == ConversationType.group
-                          ? '群組名稱'
-                          : '聯絡人名稱或帳號',
-                      hintText: selectedType == ConversationType.group
-                          ? '例如：產品設計討論群'
-                          : '例如：Jamie',
-                    ),
-                  ),
-                ],
+                ),
               ),
               actions: [
                 TextButton(
@@ -82,10 +146,18 @@ class ConversationListPane extends ConsumerWidget {
       },
     );
 
-    if (confirmed == true && titleController.text.trim().isNotEmpty) {
+    final pickedMembers = availableContacts
+        .where((c) => selectedMemberIds.contains(c.userId))
+        .toList();
+    final effectiveTitle = titleController.text.trim().isNotEmpty
+        ? titleController.text.trim()
+        : (pickedMembers.isNotEmpty ? pickedMembers.first.displayName : '');
+
+    if (confirmed == true && effectiveTitle.isNotEmpty) {
       await ref.read(chatControllerProvider.notifier).createConversation(
-            title: titleController.text,
+            title: effectiveTitle,
             type: selectedType,
+            initialMembers: pickedMembers,
           );
       final selectedId = ref.read(chatControllerProvider).selectedConversationId;
       if (selectedId != null) {
@@ -118,7 +190,10 @@ class ConversationListPane extends ConsumerWidget {
                 ),
                 const SizedBox(width: 8),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
                   decoration: BoxDecoration(
                     color: AppTheme.e2eeBadgeColor.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(999),
@@ -161,8 +236,9 @@ class ConversationListPane extends ConsumerWidget {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: TextField(
-              onChanged: (value) =>
-                  ref.read(chatControllerProvider.notifier).setSearchQuery(value),
+              onChanged: (value) => ref
+                  .read(chatControllerProvider.notifier)
+                  .setSearchQuery(value),
               decoration: const InputDecoration(
                 hintText: '搜尋聯絡人、群組或訊息…',
                 prefixIcon: Icon(Icons.search_rounded, size: 20),
@@ -302,17 +378,20 @@ class _ConversationTile extends StatelessWidget {
                   children: [
                     CircleAvatar(
                       radius: 22,
-                      backgroundColor: conversation.type == ConversationType.group
-                          ? colorScheme.tertiaryContainer
-                          : colorScheme.primaryContainer,
-                      foregroundColor: conversation.type == ConversationType.group
-                          ? colorScheme.onTertiaryContainer
-                          : colorScheme.onPrimaryContainer,
+                      backgroundColor:
+                          conversation.type == ConversationType.group
+                              ? colorScheme.tertiaryContainer
+                              : colorScheme.primaryContainer,
+                      foregroundColor:
+                          conversation.type == ConversationType.group
+                              ? colorScheme.onTertiaryContainer
+                              : colorScheme.onPrimaryContainer,
                       child: conversation.type == ConversationType.group
                           ? const Icon(Icons.group_rounded, size: 20)
                           : Text(
                               conversation.initials,
-                              style: const TextStyle(fontWeight: FontWeight.w700),
+                              style:
+                                  const TextStyle(fontWeight: FontWeight.w700),
                             ),
                     ),
                     if (conversation.isOnline)

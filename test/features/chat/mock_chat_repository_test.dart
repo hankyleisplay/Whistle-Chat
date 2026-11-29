@@ -17,17 +17,26 @@ void main() {
       repo = MockChatRepository();
     });
 
-    test('seeds initial conversations and messages', () async {
+    tearDown(() {
+      repo.dispose();
+    });
+
+    test('seeds initial conversations, members, and messages', () async {
       final conversations = await repo.fetchConversations();
       expect(conversations, isNotEmpty);
 
       final messages = await repo.fetchMessages(conversations.first.id);
       expect(messages, isNotEmpty);
+
+      final members = await repo.fetchMembers(conversations.first.id);
+      expect(members, isNotEmpty);
     });
 
-    test('sends message with optional disappearing timer', () async {
+    test('sends message with optional disappearing timer and emits realtime update', () async {
       final conversations = await repo.fetchConversations();
       final target = conversations.first;
+
+      final streamFuture = repo.watchMessages(target.id).first;
 
       final sent = await repo.sendMessage(
         conversationId: target.id,
@@ -40,22 +49,59 @@ void main() {
       expect(sent.isDisappearing, isTrue);
       expect(sent.expiresAt, isNotNull);
 
-      final messages = await repo.fetchMessages(target.id);
-      expect(messages.last.id, sent.id);
+      final streamedMessages = await streamFuture;
+      expect(streamedMessages.last.id, sent.id);
     });
 
-    test('creates new encrypted group conversation', () async {
-      final created = await repo.createConversation(
+    test('manages group members via search, add, and remove', () async {
+      final contacts = await repo.searchUsers('Chloe');
+      expect(contacts, hasLength(1));
+      final chloe = contacts.single;
+
+      final group = await repo.createConversation(
         creator: sender,
         title: '安全研究小組',
         type: ConversationType.group,
       );
+      expect(group.memberCount, 1);
 
-      expect(created.title, '安全研究小組');
-      expect(created.type, ConversationType.group);
+      final afterAdd = await repo.addMember(
+        conversationId: group.id,
+        member: chloe,
+        actor: sender,
+      );
+      expect(afterAdd.map((m) => m.userId), contains(chloe.userId));
 
-      final messages = await repo.fetchMessages(created.id);
-      expect(messages.single.type, MessageType.system);
+      final afterRemove = await repo.removeMember(
+        conversationId: group.id,
+        userId: chloe.userId,
+        actor: sender,
+      );
+      expect(afterRemove.map((m) => m.userId), isNot(contains(chloe.userId)));
+    });
+
+    test('emits typing indicators and updates read receipts', () async {
+      final conversations = await repo.fetchConversations();
+      final target = conversations.first;
+
+      final typingFuture = repo.watchTypingUsers(target.id).first;
+      repo.setSimulatedPeerTyping(
+        conversationId: target.id,
+        displayName: 'Mina Lin',
+        isTyping: true,
+      );
+      expect(await typingFuture, ['Mina Lin']);
+
+      await repo.sendMessage(
+        conversationId: target.id,
+        sender: sender,
+        content: '請確認已讀',
+      );
+      await repo.markAsRead(target.id);
+
+      final updated = await repo.fetchMessages(target.id);
+      expect(updated.last.status, MessageDeliveryStatus.read);
+      expect(updated.last.readByCount, greaterThanOrEqualTo(1));
     });
   });
 }
