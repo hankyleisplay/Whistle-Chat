@@ -1,0 +1,136 @@
+import 'package:flutter/foundation.dart';
+
+enum ConversationType { direct, group }
+
+enum MessageType { text, image, video, audio, file, system }
+
+enum MessageDeliveryStatus { sending, sent, delivered, read }
+
+enum DisappearingTimer {
+  off(null, '關閉'),
+  thirtySeconds(30, '30 秒'),
+  fiveMinutes(300, '5 分鐘'),
+  oneDay(86400, '24 小時');
+
+  const DisappearingTimer(this.seconds, this.label);
+  final int? seconds;
+  final String label;
+
+  static DisappearingTimer fromSeconds(int? seconds) {
+    if (seconds == null) return DisappearingTimer.off;
+    for (final timer in values) {
+      if (timer.seconds == seconds) return timer;
+    }
+    return DisappearingTimer.off;
+  }
+}
+
+@immutable
+class ChatMessage {
+  const ChatMessage({
+    required this.id,
+    required this.conversationId,
+    required this.senderId,
+    required this.senderName,
+    required this.content,
+    required this.createdAt,
+    this.type = MessageType.text,
+    this.status = MessageDeliveryStatus.read,
+    this.isEncrypted = true,
+    this.expiresAt,
+    this.attachmentName,
+    this.attachmentMeta,
+  });
+
+  final String id;
+  final String conversationId;
+  final String senderId;
+  final String senderName;
+  final String content;
+  final DateTime createdAt;
+  final MessageType type;
+  final MessageDeliveryStatus status;
+  final bool isEncrypted;
+  final DateTime? expiresAt;
+  final String? attachmentName;
+  final String? attachmentMeta;
+
+  bool get isDisappearing => expiresAt != null;
+
+  ChatMessage copyWith({
+    MessageDeliveryStatus? status,
+    DateTime? expiresAt,
+  }) {
+    return ChatMessage(
+      id: id,
+      conversationId: conversationId,
+      senderId: senderId,
+      senderName: senderName,
+      content: content,
+      createdAt: createdAt,
+      type: type,
+      status: status ?? this.status,
+      isEncrypted: isEncrypted,
+      expiresAt: expiresAt ?? this.expiresAt,
+      attachmentName: attachmentName,
+      attachmentMeta: attachmentMeta,
+    );
+  }
+}
+
+@immutable
+class Conversation {
+  const Conversation({
+    required this.id,
+    required this.title,
+    required this.type,
+    required this.memberCount,
+    required this.lastMessagePreview,
+    required this.lastMessageAt,
+    this.unreadCount = 0,
+    this.isOnline = false,
+    this.isEncrypted = true,
+    this.disappearingTimer = DisappearingTimer.off,
+  });
+
+  final String id;
+  final String title;
+  final ConversationType type;
+  final int memberCount;
+  final String lastMessagePreview;
+  final DateTime lastMessageAt;
+  final int unreadCount;
+  final bool isOnline;
+  final bool isEncrypted;
+  final DisappearingTimer disappearingTimer;
+
+  String get initials {
+    final trimmed = title.trim();
+    if (trimmed.isEmpty) return 'W';
+    return String.fromCharCodes(trimmed.runes.take(2)).toUpperCase();
+  }
+
+  Conversation copyWith({
+    String? title,
+    int? memberCount,
+    String? lastMessagePreview,
+    DateTime? lastMessageAt,
+    int? unreadCount,
+    bool? isOnline,
+    bool? isEncrypted,
+    DisappearingTimer? disappearingTimer,
+  }) {
+    return Conversation(
+      id: id,
+      title: title ?? this.title,
+      type: type,
+      memberCount: memberCount ?? this.memberCount,
+      lastMessagePreview: lastMessagePreview ?? this.lastMessagePreview,
+      lastMessageAt: lastMessageAt ?? this.lastMessageAt,
+      unreadCount: unreadCount ?? this.unreadCount,
+      isOnline: isOnline ?? this.isOnline,
+      isEncrypted: isEncrypted ?? this.isEncrypted,
+      disappearingTimer: disappearingTimer ?? this.disappearingTimer,
+    );
+  }
+}
