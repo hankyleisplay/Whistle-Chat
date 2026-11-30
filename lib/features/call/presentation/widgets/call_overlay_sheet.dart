@@ -212,7 +212,7 @@ class _CallOverlayViewState extends ConsumerState<CallOverlayView> {
                                 color: Colors.white70,
                               ),
                             ),
-                            if (!config.isSupabaseConfigured &&
+                            if (config.showDemoFeatures &&
                                 session.phase == CallPhase.outgoingRinging) ...[
                               const SizedBox(height: 20),
                               SizedBox(

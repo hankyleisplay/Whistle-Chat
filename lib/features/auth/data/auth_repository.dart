@@ -5,7 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:whistle_chat/core/config/app_config.dart';
 import 'package:whistle_chat/features/auth/domain/app_user.dart';
 
-/// Authentication contract implemented by both [MockAuthRepository] (local demo)
+/// Authentication contract implemented by both [MockAuthRepository] (local preview)
 /// and [SupabaseAuthRepository] (production Supabase Auth + `profiles` table).
 abstract class AuthRepository {
   AppUser? get currentUser;
@@ -24,16 +24,20 @@ abstract class AuthRepository {
 
   Future<AppUser> signInAsDemo();
 
+  Future<void> resetPassword(String email);
+
   Future<AppUser> updateProfile({
     required String displayName,
     required String statusMessage,
   });
 
+  Future<void> deleteAccount();
+
   Future<void> signOut();
 }
 
-/// In-memory repository for offline / local Demo development before a Supabase
-/// cloud project is attached.
+/// In-memory repository for offline / local preview development before a
+/// Supabase cloud project is attached.
 class MockAuthRepository implements AuthRepository {
   final _controller = StreamController<AppUser?>.broadcast();
   AppUser? _user;
@@ -112,6 +116,13 @@ class MockAuthRepository implements AuthRepository {
   }
 
   @override
+  Future<void> resetPassword(String email) async {
+    if (email.trim().isEmpty || !email.contains('@')) {
+      throw const AuthFailure('請輸入有效的電子郵件地址。');
+    }
+  }
+
+  @override
   Future<AppUser> updateProfile({
     required String displayName,
     required String statusMessage,
@@ -121,11 +132,18 @@ class MockAuthRepository implements AuthRepository {
       throw const AuthFailure('尚未登入。');
     }
     _user = current.copyWith(
-      displayName: displayName.trim().isEmpty ? current.displayName : displayName.trim(),
+      displayName:
+          displayName.trim().isEmpty ? current.displayName : displayName.trim(),
       statusMessage: statusMessage.trim(),
     );
     _controller.add(_user);
     return _user!;
+  }
+
+  @override
+  Future<void> deleteAccount() async {
+    _user = null;
+    _controller.add(null);
   }
 
   @override
@@ -186,7 +204,7 @@ class SupabaseAuthRepository implements AuthRepository {
       _cachedUser = await _loadProfileOrFallback(user);
       return _cachedUser!;
     } on AuthException catch (e) {
-      throw AuthFailure(e.message);
+      throw AuthFailure(_localizeAuthError(e.message));
     }
   }
 
@@ -209,13 +227,25 @@ class SupabaseAuthRepository implements AuthRepository {
       _cachedUser = await _loadProfileOrFallback(user);
       return _cachedUser!;
     } on AuthException catch (e) {
-      throw AuthFailure(e.message);
+      throw AuthFailure(_localizeAuthError(e.message));
     }
   }
 
   @override
   Future<AppUser> signInAsDemo() {
-    throw const AuthFailure('目前為 Supabase 雲端模式，請使用帳號密碼登入。');
+    throw const AuthFailure('目前為正式雲端模式，請使用帳號密碼登入。');
+  }
+
+  @override
+  Future<void> resetPassword(String email) async {
+    if (email.trim().isEmpty || !email.contains('@')) {
+      throw const AuthFailure('請輸入有效的電子郵件地址。');
+    }
+    try {
+      await _client.auth.resetPasswordForEmail(email.trim());
+    } on AuthException catch (e) {
+      throw AuthFailure(_localizeAuthError(e.message));
+    }
   }
 
   @override
@@ -237,9 +267,37 @@ class SupabaseAuthRepository implements AuthRepository {
   }
 
   @override
+  Future<void> deleteAccount() async {
+    final user = _client.auth.currentUser;
+    if (user == null) {
+      throw const AuthFailure('尚未登入。');
+    }
+    await _client.rpc('delete_my_account');
+    _cachedUser = null;
+    await _client.auth.signOut();
+  }
+
+  @override
   Future<void> signOut() async {
     _cachedUser = null;
     await _client.auth.signOut();
+  }
+
+  String _localizeAuthError(String raw) {
+    final lower = raw.toLowerCase();
+    if (lower.contains('invalid login credentials')) {
+      return '帳號或密碼錯誤，請重新確認。';
+    }
+    if (lower.contains('email not confirmed')) {
+      return '此信箱尚未完成驗證，請先前往信箱點擊驗證連結。';
+    }
+    if (lower.contains('user already registered')) {
+      return '此電子郵件已註冊，請直接登入或使用忘記密碼。';
+    }
+    if (lower.contains('rate limit')) {
+      return '操作過於頻繁，請稍候再試。';
+    }
+    return raw;
   }
 
   Future<AppUser> _loadProfileOrFallback(User user) async {
@@ -253,7 +311,8 @@ class SupabaseAuthRepository implements AuthRepository {
         return AppUser(
           id: user.id,
           username: (data['username'] as String?) ?? _fallbackUsername(user),
-          displayName: (data['display_name'] as String?) ?? _fallbackDisplayName(user),
+          displayName:
+              (data['display_name'] as String?) ?? _fallbackDisplayName(user),
           email: user.email ?? '',
           statusMessage: (data['status_message'] as String?) ?? '',
         );

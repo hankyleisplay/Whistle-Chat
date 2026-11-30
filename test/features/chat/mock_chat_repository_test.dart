@@ -138,5 +138,59 @@ void main() {
       final remaining = await repo.fetchMessages(target.id);
       expect(remaining.any((m) => m.id == 'expired-msg-1'), isFalse);
     });
+
+    test('supports reply-to, emoji reactions, message deletion, and deduplicated DMs', () async {
+      final conversations = await repo.fetchConversations();
+      final target = conversations.first;
+      final existing = await repo.fetchMessages(target.id);
+      final original = existing.first;
+
+      // Reply to an existing message
+      final reply = await repo.sendMessage(
+        conversationId: target.id,
+        sender: sender,
+        content: '回覆這則訊息！',
+        replyTo: original,
+      );
+      expect(reply.replyToMessageId, original.id);
+      expect(reply.replyToPreview, original.content);
+
+      // Toggle reaction on and off
+      await repo.toggleReaction(
+        conversationId: target.id,
+        messageId: reply.id,
+        userId: sender.id,
+        emoji: '❤️',
+      );
+      var updated = await repo.fetchMessages(target.id);
+      expect(updated.last.reactions['❤️'], contains(sender.id));
+
+      await repo.toggleReaction(
+        conversationId: target.id,
+        messageId: reply.id,
+        userId: sender.id,
+        emoji: '❤️',
+      );
+      updated = await repo.fetchMessages(target.id);
+      expect(updated.last.reactions['❤️'], isNull);
+
+      // Delete own message
+      await repo.deleteMessage(
+        conversationId: target.id,
+        messageId: reply.id,
+      );
+      updated = await repo.fetchMessages(target.id);
+      expect(updated.any((m) => m.id == reply.id), isFalse);
+
+      // Creating a 1:1 DM with an existing peer returns the same conversation
+      final mina = (await repo.searchUsers('@mina_lin')).single;
+      final deduped = await repo.createConversation(
+        creator: sender,
+        title: mina.displayName,
+        type: ConversationType.direct,
+        initialMembers: [mina],
+      );
+      expect(deduped.id, 'conv-direct-mina');
+    });
   });
 }
