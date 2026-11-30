@@ -18,7 +18,11 @@ abstract class ChatRepository {
   Future<List<Conversation>> fetchConversations();
   Stream<List<Conversation>> watchConversations();
 
-  Future<List<ChatMessage>> fetchMessages(String conversationId);
+  Future<List<ChatMessage>> fetchMessages(
+    String conversationId, {
+    int limit = 50,
+    DateTime? before,
+  });
   Stream<List<ChatMessage>> watchMessages(String conversationId);
 
   Future<List<ChatMember>> fetchMembers(String conversationId);
@@ -30,6 +34,7 @@ abstract class ChatRepository {
     required String content,
     MessageType type = MessageType.text,
     DisappearingTimer timer = DisappearingTimer.off,
+    ChatMessage? replyTo,
   });
 
   Future<ChatMessage> sendMediaMessage({
@@ -38,6 +43,18 @@ abstract class ChatRepository {
     required MediaPayload payload,
     String caption = '',
     DisappearingTimer timer = DisappearingTimer.off,
+  });
+
+  Future<void> deleteMessage({
+    required String conversationId,
+    required String messageId,
+  });
+
+  Future<void> toggleReaction({
+    required String conversationId,
+    required String messageId,
+    required String userId,
+    required String emoji,
   });
 
   Future<Conversation> createConversation({
@@ -66,11 +83,11 @@ abstract class ChatRepository {
 
   Future<void> markAsRead(String conversationId, {String? upToMessageId});
 
-  /// Removes any locally/remotely expired disappearing messages.
   Future<int> purgeExpiredMessages();
 
   Stream<Set<String>> watchOnlineUserIds();
   Stream<List<String>> watchTypingUsers(String conversationId);
+  Stream<bool> watchConnectionStatus();
 
   Future<void> trackPresence(AppUser user);
   Future<void> untrackPresence();
@@ -84,10 +101,7 @@ abstract class ChatRepository {
   void dispose();
 }
 
-/// Reactive in-memory repository with full Phase 2, 3, and 4 features:
-/// Realtime streams, Presence, Typing indicators, group member management,
-/// read receipts, real XChaCha20-Poly1305 E2EE envelope vault, encrypted media,
-/// and TTL purge.
+/// Reactive in-memory repository for offline preview & automated tests.
 class MockChatRepository implements ChatRepository {
   MockChatRepository({
     E2eeService? e2eeService,
@@ -122,12 +136,11 @@ class MockChatRepository implements ChatRepository {
   final _conversationsController =
       StreamController<List<Conversation>>.broadcast();
   final _onlineController = StreamController<Set<String>>.broadcast();
+  final _connectionController = StreamController<bool>.broadcast();
   final Map<String, StreamController<List<ChatMessage>>> _messageControllers =
       {};
   final Map<String, StreamController<List<String>>> _typingControllers = {};
 
-  /// Exposes the encrypted envelope stored for a sent message (for E2EE tests
-  /// asserting that ciphertext never contains plaintext).
   EncryptedEnvelope? debugGetStoredEnvelope(String messageId) =>
       _encryptedVault[messageId];
 
@@ -278,18 +291,24 @@ class MockChatRepository implements ChatRepository {
         conversationId: directId,
         senderId: 'user-mina',
         senderName: 'Mina Lin',
-        content: '嗨！Whistle-Chat Phase 3 端對端加密上線了嗎？',
+        content: '嗨！Whistle-Chat 正式版功能都準備好了嗎？',
         createdAt: now.subtract(const Duration(minutes: 18)),
+        reactions: const {
+          '🔥': ['demo-user-self'],
+        },
       ),
       ChatMessage(
         id: 'msg-2',
         conversationId: directId,
         senderId: 'demo-user-self',
         senderName: 'Hank',
-        content: '上線了！X25519 + XChaCha20-Poly1305 還有 60 位數安全碼驗證都就緒。',
+        content: '都準備好了！群組 Sender Key、長按回覆、表情反應與推播架構都補齊了。',
         createdAt: now.subtract(const Duration(minutes: 12)),
         status: MessageDeliveryStatus.read,
         readByCount: 1,
+        replyToMessageId: 'msg-1',
+        replyToSenderName: 'Mina Lin',
+        replyToPreview: '嗨！Whistle-Chat 正式版功能都準備好了嗎？',
       ),
       ChatMessage(
         id: 'msg-3',
@@ -427,10 +446,19 @@ class MockChatRepository implements ChatRepository {
       _conversationsController.stream;
 
   @override
-  Future<List<ChatMessage>> fetchMessages(String conversationId) async {
-    return List<ChatMessage>.unmodifiable(
-      _nonExpired(_messagesByConversation[conversationId] ?? const []),
-    );
+  Future<List<ChatMessage>> fetchMessages(
+    String conversationId, {
+    int limit = 50,
+    DateTime? before,
+  }) async {
+    var list = _nonExpired(_messagesByConversation[conversationId] ?? const []);
+    if (before != null) {
+      list = list.where((m) => m.createdAt.isBefore(before)).toList();
+    }
+    if (list.length > limit) {
+      list = list.sublist(list.length - limit);
+    }
+    return List<ChatMessage>.unmodifiable(list);
   }
 
   @override
@@ -453,7 +481,7 @@ class MockChatRepository implements ChatRepository {
 
   @override
   Future<List<ChatMember>> searchUsers(String query) async {
-    final normalized = query.trim().toLowerCase();
+    final normalized = query.trim().toLowerCase().replaceFirst('@', '');
     return _directory
         .where((member) {
           if (normalized.isEmpty) return true;
@@ -471,13 +499,13 @@ class MockChatRepository implements ChatRepository {
     required String content,
     MessageType type = MessageType.text,
     DisappearingTimer timer = DisappearingTimer.off,
+    ChatMessage? replyTo,
   }) async {
     final now = DateTime.now();
     final expiresAt = timer.seconds != null
         ? now.add(Duration(seconds: timer.seconds!))
         : null;
 
-    // Exercise the real XChaCha20-Poly1305 E2EE pipeline end-to-end.
     final key = await _resolveConversationKey(conversationId);
     final envelope = await _e2ee.encryptText(
       plaintext: content.trim(),
@@ -503,6 +531,9 @@ class MockChatRepository implements ChatRepository {
       type: type,
       status: MessageDeliveryStatus.delivered,
       expiresAt: expiresAt,
+      replyToMessageId: replyTo?.id,
+      replyToSenderName: replyTo?.senderName,
+      replyToPreview: replyTo?.content,
     );
 
     _messagesByConversation.putIfAbsent(conversationId, () => []).add(message);
@@ -593,7 +624,55 @@ class MockChatRepository implements ChatRepository {
     return message;
   }
 
-  /// Injects a message with an explicit expiration time (useful for TTL tests).
+  @override
+  Future<void> deleteMessage({
+    required String conversationId,
+    required String messageId,
+  }) async {
+    final list = _messagesByConversation[conversationId];
+    if (list == null) return;
+    list.removeWhere((m) => m.id == messageId);
+    _encryptedVault.remove(messageId);
+
+    final idx = _conversations.indexWhere((c) => c.id == conversationId);
+    if (idx != -1 && list.isNotEmpty) {
+      _conversations[idx] = _conversations[idx].copyWith(
+        lastMessagePreview: list.last.content,
+        lastMessageAt: list.last.createdAt,
+      );
+    }
+    _emitMessages(conversationId);
+    _emitConversations();
+  }
+
+  @override
+  Future<void> toggleReaction({
+    required String conversationId,
+    required String messageId,
+    required String userId,
+    required String emoji,
+  }) async {
+    final list = _messagesByConversation[conversationId];
+    if (list == null) return;
+    final idx = list.indexWhere((m) => m.id == messageId);
+    if (idx == -1) return;
+
+    final msg = list[idx];
+    final nextReactions = <String, List<String>>{
+      for (final entry in msg.reactions.entries)
+        entry.key: List<String>.from(entry.value),
+    };
+    final users = nextReactions.putIfAbsent(emoji, () => []);
+    if (users.contains(userId)) {
+      users.remove(userId);
+      if (users.isEmpty) nextReactions.remove(emoji);
+    } else {
+      users.add(userId);
+    }
+    list[idx] = msg.copyWith(reactions: nextReactions);
+    _emitMessages(conversationId);
+  }
+
   void injectMessageForTest(ChatMessage message) {
     _messagesByConversation
         .putIfAbsent(message.conversationId, () => [])
@@ -628,6 +707,15 @@ class MockChatRepository implements ChatRepository {
     required ConversationType type,
     List<ChatMember> initialMembers = const [],
   }) async {
+    // Prevent duplicate 1:1 conversations with the same peer.
+    if (type == ConversationType.direct && initialMembers.isNotEmpty) {
+      final peerId = initialMembers.first.userId;
+      final existing = _conversations
+          .where((c) => c.type == ConversationType.direct && c.peerUserId == peerId)
+          .firstOrNull;
+      if (existing != null) return existing;
+    }
+
     final now = DateTime.now();
     final id = _uuid.v4();
     final members = <ChatMember>[
@@ -797,6 +885,9 @@ class MockChatRepository implements ChatRepository {
   }
 
   @override
+  Stream<bool> watchConnectionStatus() => _connectionController.stream;
+
+  @override
   Future<void> trackPresence(AppUser user) async {
     _onlineUserIds.add(user.id);
     if (!_onlineController.isClosed) {
@@ -845,6 +936,7 @@ class MockChatRepository implements ChatRepository {
   void dispose() {
     _conversationsController.close();
     _onlineController.close();
+    _connectionController.close();
     for (final ctrl in _messageControllers.values) {
       ctrl.close();
     }
@@ -854,8 +946,9 @@ class MockChatRepository implements ChatRepository {
   }
 }
 
-/// Production repository powered by Supabase PostgreSQL, RLS, RPC, Realtime,
-/// and real X25519 + XChaCha20-Poly1305 end-to-end encryption.
+/// Production repository powered by Supabase PostgreSQL, RLS, RPCs, Realtime,
+/// real X25519 1:1 key derivation, real Group Sender Key wrapping/distribution,
+/// encrypted attachment hydration, emoji reactions, and pagination.
 class SupabaseChatRepository implements ChatRepository {
   SupabaseChatRepository(
     this._client, {
@@ -869,9 +962,11 @@ class SupabaseChatRepository implements ChatRepository {
   final E2eeService _e2ee;
   final KeyDirectoryRepository _keyDirectory;
   final EncryptedMediaService _media;
+
   final _conversationsController =
       StreamController<List<Conversation>>.broadcast();
   final _onlineController = StreamController<Set<String>>.broadcast();
+  final _connectionController = StreamController<bool>.broadcast();
   final Map<String, StreamController<List<ChatMessage>>> _messageControllers =
       {};
   final Map<String, StreamController<List<String>>> _typingControllers = {};
@@ -881,6 +976,11 @@ class SupabaseChatRepository implements ChatRepository {
   RealtimeChannel? _presenceChannel;
   Set<String> _onlineUserIds = const {};
 
+  /// Resolves the 32-byte XChaCha20-Poly1305 key for either:
+  /// - 1:1 Direct chat: pairwise X25519 ECDH + HKDF-SHA256
+  /// - Group chat: unwraps current user's `encrypted_sender_key` envelope from
+  ///   `conversation_members`, or initializes and distributes a new Sender Key
+  ///   to all group members if none exists yet.
   Future<Uint8List?> _resolveConversationKey(String conversationId) async {
     final cached = _conversationKeys[conversationId];
     if (cached != null) return cached;
@@ -888,11 +988,61 @@ class SupabaseChatRepository implements ChatRepository {
     final selfId = _client.auth.currentUser?.id;
     if (selfId == null) return null;
 
+    final convRow = await _client
+        .from('conversations')
+        .select('type')
+        .eq('id', conversationId)
+        .maybeSingle();
+    final isGroup = (convRow?['type'] as String?) == 'group';
+
+    if (isGroup) {
+      final myRow = await _client
+          .from('conversation_members')
+          .select(
+            'encrypted_sender_key, sender_key_nonce, sender_key_distributor_id',
+          )
+          .eq('conversation_id', conversationId)
+          .eq('user_id', selfId)
+          .maybeSingle();
+
+      final wrappedCt = myRow?['encrypted_sender_key'] as String?;
+      final wrappedNonce = myRow?['sender_key_nonce'] as String?;
+      final distributorId = myRow?['sender_key_distributor_id'] as String?;
+
+      if (wrappedCt != null &&
+          wrappedNonce != null &&
+          distributorId != null) {
+        final distKey = await _keyDirectory.fetchPeerPublicKey(distributorId);
+        if (distKey != null) {
+          final groupKey = await _e2ee.unwrapGroupKey(
+            wrappedKey: EncryptedEnvelope(
+              ciphertextBase64: wrappedCt,
+              nonceBase64: wrappedNonce,
+            ),
+            senderX25519PublicKey: distKey.x25519PublicKey,
+            conversationId: conversationId,
+          );
+          _conversationKeys[conversationId] = groupKey;
+          return groupKey;
+        }
+      }
+
+      // First sender in group generates & distributes the Sender Key.
+      final newGroupKey = await _e2ee.generateGroupSenderKey();
+      await _distributeGroupSenderKey(
+        conversationId: conversationId,
+        groupKey: newGroupKey,
+        distributorUserId: selfId,
+      );
+      _conversationKeys[conversationId] = newGroupKey;
+      return newGroupKey;
+    }
+
+    // 1:1 Direct chat
     final members = await fetchMembers(conversationId);
     final others = members.where((m) => m.userId != selfId).toList();
     if (others.isEmpty) return null;
 
-    // For 1:1 chats, derive pairwise X25519 + HKDF-SHA256 shared key.
     final peerKey = await _keyDirectory.fetchPeerPublicKey(others.first.userId);
     if (peerKey == null) return null;
 
@@ -904,30 +1054,118 @@ class SupabaseChatRepository implements ChatRepository {
     return derived;
   }
 
+  Future<void> _distributeGroupSenderKey({
+    required String conversationId,
+    required Uint8List groupKey,
+    required String distributorUserId,
+  }) async {
+    final members = await fetchMembers(conversationId);
+    for (final member in members) {
+      final memberKey = await _keyDirectory.fetchPeerPublicKey(member.userId);
+      if (memberKey == null) continue;
+      final wrapped = await _e2ee.wrapGroupKeyForMember(
+        groupKey: groupKey,
+        memberX25519PublicKey: memberKey.x25519PublicKey,
+        conversationId: conversationId,
+      );
+      await _client
+          .from('conversation_members')
+          .update({
+            'encrypted_sender_key': wrapped.ciphertextBase64,
+            'sender_key_nonce': wrapped.nonceBase64,
+            'sender_key_distributor_id': distributorUserId,
+          })
+          .eq('conversation_id', conversationId)
+          .eq('user_id', member.userId);
+    }
+  }
+
+  Future<String> _decryptTextOrFallback({
+    required String conversationId,
+    required String rawCiphertext,
+    required String nonce,
+    required int keyVersion,
+    required Uint8List? sharedKey,
+  }) async {
+    final isLegacyPlaintext =
+        nonce == 'phase1-pending-e2ee' || nonce == 'phase2-pending-e2ee';
+    if (isLegacyPlaintext || sharedKey == null || nonce.isEmpty) {
+      return rawCiphertext;
+    }
+    try {
+      return await _e2ee.decryptText(
+        envelope: EncryptedEnvelope(
+          ciphertextBase64: rawCiphertext,
+          nonceBase64: nonce,
+          keyVersion: keyVersion,
+        ),
+        sharedSecret: sharedKey,
+        conversationId: conversationId,
+      );
+    } catch (_) {
+      return '[加密訊息]';
+    }
+  }
+
   @override
   Future<List<Conversation>> fetchConversations() async {
-    final rows = await _client
-        .from('conversations')
-        .select('id, type, title, default_ttl_seconds, updated_at')
-        .order('updated_at', ascending: false);
+    final rows =
+        await _client.rpc('get_my_conversations') as List<dynamic>;
 
-    return rows.map((row) {
+    final conversations = <Conversation>[];
+    for (final item in rows) {
+      final row = item as Map<String, dynamic>;
+      final id = row['id'] as String;
       final type = (row['type'] as String?) == 'group'
           ? ConversationType.group
           : ConversationType.direct;
-      return Conversation(
-        id: row['id'] as String,
-        title: (row['title'] as String?) ?? '未命名對話',
-        type: type,
-        memberCount: 2,
-        lastMessagePreview: '點此開啟加密對話',
-        lastMessageAt: DateTime.tryParse((row['updated_at'] as String?) ?? '') ??
-            DateTime.now(),
-        disappearingTimer: DisappearingTimer.fromSeconds(
-          row['default_ttl_seconds'] as int?,
+      final peerUserId = row['peer_user_id'] as String?;
+      final peerName = row['peer_display_name'] as String?;
+      final title = type == ConversationType.direct &&
+              peerName != null &&
+              peerName.isNotEmpty
+          ? peerName
+          : ((row['title'] as String?) ?? '未命名對話');
+
+      var preview = '點此開始端對端加密對話';
+      final lastCt = row['last_ciphertext'] as String?;
+      final lastNonce = row['last_nonce'] as String?;
+      if (lastCt != null && lastCt.isNotEmpty) {
+        final key = await _resolveConversationKey(id);
+        preview = await _decryptTextOrFallback(
+          conversationId: id,
+          rawCiphertext: lastCt,
+          nonce: lastNonce ?? '',
+          keyVersion: (row['last_key_version'] as int?) ?? 1,
+          sharedKey: key,
+        );
+      }
+
+      conversations.add(
+        Conversation(
+          id: id,
+          title: title,
+          type: type,
+          memberCount: (row['member_count'] as num?)?.toInt() ?? 2,
+          unreadCount: (row['unread_count'] as num?)?.toInt() ?? 0,
+          peerUserId: peerUserId,
+          isOnline:
+              peerUserId != null && _onlineUserIds.contains(peerUserId),
+          lastMessagePreview: preview,
+          lastMessageAt: DateTime.tryParse(
+                (row['last_created_at'] as String?) ??
+                    (row['updated_at'] as String?) ??
+                    '',
+              ) ??
+              DateTime.now(),
+          disappearingTimer: DisappearingTimer.fromSeconds(
+            row['default_ttl_seconds'] as int?,
+          ),
         ),
       );
-    }).toList();
+    }
+
+    return conversations;
   }
 
   @override
@@ -935,23 +1173,39 @@ class SupabaseChatRepository implements ChatRepository {
       _conversationsController.stream;
 
   @override
-  Future<List<ChatMessage>> fetchMessages(String conversationId) async {
-    final rows = await _client
+  Future<List<ChatMessage>> fetchMessages(
+    String conversationId, {
+    int limit = 50,
+    DateTime? before,
+  }) async {
+    var query = _client
         .from('messages')
         .select(
           'id, conversation_id, sender_id, message_type, ciphertext, nonce, '
-          'key_version, expires_at, created_at, '
+          'key_version, reply_to_message_id, expires_at, created_at, '
           'profiles:sender_id(display_name), '
-          'message_receipts(read_at)',
+          'message_receipts(read_at), '
+          'message_reactions(emoji, user_id), '
+          'attachments(storage_path, encrypted_file_key, file_nonce, file_name, '
+          'file_sha256, mime_type, size_bytes, duration_seconds)',
         )
-        .eq('conversation_id', conversationId)
-        .order('created_at', ascending: true);
+        .eq('conversation_id', conversationId);
 
+    if (before != null) {
+      query = query.lt('created_at', before.toUtc().toIso8601String());
+    }
+
+    final rows = await query
+        .order('created_at', ascending: false)
+        .limit(limit);
+
+    final orderedRows = rows.reversed.toList();
     final sharedKey = await _resolveConversationKey(conversationId);
     final now = DateTime.now();
     final result = <ChatMessage>[];
+    final byId = <String, ChatMessage>{};
 
-    for (final row in rows) {
+    for (final row in orderedRows) {
       final expiresAt = DateTime.tryParse((row['expires_at'] as String?) ?? '');
       if (expiresAt != null && !expiresAt.isAfter(now)) continue;
 
@@ -960,48 +1214,81 @@ class SupabaseChatRepository implements ChatRepository {
       final readCount = receipts
           .where((r) => (r as Map<String, dynamic>)['read_at'] != null)
           .length;
-      final senderId = row['sender_id'] as String;
-      final rawCiphertext = (row['ciphertext'] as String?) ?? '';
-      final nonce = (row['nonce'] as String?) ?? '';
-      final keyVersion = (row['key_version'] as int?) ?? 1;
 
-      var content = rawCiphertext;
-      final isLegacyPlaintext =
-          nonce == 'phase1-pending-e2ee' || nonce == 'phase2-pending-e2ee';
-      if (!isLegacyPlaintext && sharedKey != null && nonce.isNotEmpty) {
-        try {
-          content = await _e2ee.decryptText(
-            envelope: EncryptedEnvelope(
-              ciphertextBase64: rawCiphertext,
-              nonceBase64: nonce,
-              keyVersion: keyVersion,
-            ),
-            sharedSecret: sharedKey,
-            conversationId: conversationId,
-          );
-        } catch (_) {
-          content = '[無法解密此訊息：請確認裝置金鑰]';
+      final rawReactions =
+          (row['message_reactions'] as List<dynamic>?) ?? const [];
+      final reactionsMap = <String, List<String>>{};
+      for (final item in rawReactions) {
+        final r = item as Map<String, dynamic>;
+        final emoji = r['emoji'] as String?;
+        final uid = r['user_id'] as String?;
+        if (emoji != null && uid != null) {
+          reactionsMap.putIfAbsent(emoji, () => []).add(uid);
         }
       }
 
-      result.add(
-        ChatMessage(
-          id: row['id'] as String,
-          conversationId: row['conversation_id'] as String,
-          senderId: senderId,
-          senderName:
-              (profile?['display_name'] as String?) ?? senderId.substring(0, 6),
-          content: content,
-          createdAt: DateTime.tryParse((row['created_at'] as String?) ?? '') ??
-              DateTime.now(),
-          type: _parseMessageType(row['message_type'] as String?),
-          status: readCount > 0
-              ? MessageDeliveryStatus.read
-              : MessageDeliveryStatus.delivered,
-          readByCount: readCount,
-          expiresAt: expiresAt,
-        ),
+      UploadedAttachment? attachment;
+      final rawAttachments =
+          (row['attachments'] as List<dynamic>?) ?? const [];
+      if (rawAttachments.isNotEmpty) {
+        final a = rawAttachments.first as Map<String, dynamic>;
+        attachment = UploadedAttachment(
+          storagePath: a['storage_path'] as String,
+          encryptedFileKey: a['encrypted_file_key'] as String,
+          fileNonce: a['file_nonce'] as String,
+          fileSha256Hex: (a['file_sha256'] as String?) ?? '',
+          fileName: (a['file_name'] as String?) ?? 'encrypted-file',
+          mimeType: (a['mime_type'] as String?) ?? 'application/octet-stream',
+          sizeBytes: (a['size_bytes'] as num?)?.toInt() ?? 0,
+          durationSeconds: (a['duration_seconds'] as num?)?.toInt(),
+        );
+      }
+
+      final senderId = row['sender_id'] as String;
+      final content = await _decryptTextOrFallback(
+        conversationId: conversationId,
+        rawCiphertext: (row['ciphertext'] as String?) ?? '',
+        nonce: (row['nonce'] as String?) ?? '',
+        keyVersion: (row['key_version'] as int?) ?? 1,
+        sharedKey: sharedKey,
       );
+
+      final msgType = _parseMessageType(row['message_type'] as String?);
+      final replyToId = row['reply_to_message_id'] as String?;
+      final replyTarget = replyToId != null ? byId[replyToId] : null;
+
+      final metaSummary = attachment == null
+          ? null
+          : msgType == MessageType.audio
+              ? '${attachment.formattedDuration} • ${attachment.formattedSize} • XChaCha20 E2EE'
+              : '${attachment.formattedSize} • XChaCha20 E2EE';
+
+      final msg = ChatMessage(
+        id: row['id'] as String,
+        conversationId: row['conversation_id'] as String,
+        senderId: senderId,
+        senderName:
+            (profile?['display_name'] as String?) ?? senderId.substring(0, 6),
+        content: content,
+        createdAt: DateTime.tryParse((row['created_at'] as String?) ?? '') ??
+            DateTime.now(),
+        type: msgType,
+        status: readCount > 0
+            ? MessageDeliveryStatus.read
+            : MessageDeliveryStatus.delivered,
+        readByCount: readCount,
+        expiresAt: expiresAt,
+        attachmentName: attachment?.fileName,
+        attachmentMeta: metaSummary,
+        attachment: attachment,
+        replyToMessageId: replyToId,
+        replyToSenderName: replyTarget?.senderName,
+        replyToPreview: replyTarget?.content,
+        reactions: reactionsMap,
+      );
+
+      byId[msg.id] = msg;
+      result.add(msg);
     }
 
     return result;
@@ -1053,6 +1340,16 @@ class SupabaseChatRepository implements ChatRepository {
           if (ctrl != null && !ctrl.isClosed) ctrl.add(latest);
         },
       )
+      ..onPostgresChanges(
+        event: PostgresChangeEvent.all,
+        schema: 'public',
+        table: 'message_reactions',
+        callback: (_) async {
+          final latest = await fetchMessages(conversationId);
+          final ctrl = _messageControllers[conversationId];
+          if (ctrl != null && !ctrl.isClosed) ctrl.add(latest);
+        },
+      )
       ..onBroadcast(
         event: 'typing',
         callback: (payload) {
@@ -1074,7 +1371,11 @@ class SupabaseChatRepository implements ChatRepository {
           }
         },
       )
-      ..subscribe();
+      ..subscribe((status, _) {
+        if (!_connectionController.isClosed) {
+          _connectionController.add(status == RealtimeSubscribeStatus.subscribed);
+        }
+      });
 
     _roomChannels[conversationId] = channel;
   }
@@ -1105,7 +1406,8 @@ class SupabaseChatRepository implements ChatRepository {
 
   @override
   Future<List<ChatMember>> searchUsers(String query) async {
-    final trimmed = query.trim();
+    final trimmed = query.trim().replaceFirst('@', '');
+    final selfId = _client.auth.currentUser?.id;
     final rows = trimmed.isEmpty
         ? await _client
             .from('profiles')
@@ -1117,15 +1419,18 @@ class SupabaseChatRepository implements ChatRepository {
             .or('username.ilike.%$trimmed%,display_name.ilike.%$trimmed%')
             .limit(20);
 
-    return rows.map((row) {
-      final id = row['id'] as String;
-      return ChatMember(
-        userId: id,
-        username: (row['username'] as String?) ?? '',
-        displayName: (row['display_name'] as String?) ?? '',
-        isOnline: _onlineUserIds.contains(id),
-      );
-    }).toList();
+    return rows
+        .where((row) => row['id'] != selfId)
+        .map((row) {
+          final id = row['id'] as String;
+          return ChatMember(
+            userId: id,
+            username: (row['username'] as String?) ?? '',
+            displayName: (row['display_name'] as String?) ?? '',
+            isOnline: _onlineUserIds.contains(id),
+          );
+        })
+        .toList();
   }
 
   @override
@@ -1135,6 +1440,7 @@ class SupabaseChatRepository implements ChatRepository {
     required String content,
     MessageType type = MessageType.text,
     DisappearingTimer timer = DisappearingTimer.off,
+    ChatMessage? replyTo,
   }) async {
     final now = DateTime.now().toUtc();
     final expiresAt = timer.seconds != null
@@ -1166,6 +1472,7 @@ class SupabaseChatRepository implements ChatRepository {
           'ciphertext': ciphertextToStore,
           'nonce': nonceToStore,
           'key_version': keyVersion,
+          if (replyTo != null) 'reply_to_message_id': replyTo.id,
           'expires_at': expiresAt?.toIso8601String(),
         })
         .select()
@@ -1182,6 +1489,9 @@ class SupabaseChatRepository implements ChatRepository {
       type: type,
       status: MessageDeliveryStatus.sent,
       expiresAt: expiresAt,
+      replyToMessageId: replyTo?.id,
+      replyToSenderName: replyTo?.senderName,
+      replyToPreview: replyTo?.content,
     );
   }
 
@@ -1220,8 +1530,11 @@ class SupabaseChatRepository implements ChatRepository {
       'storage_path': uploaded.storagePath,
       'encrypted_file_key': uploaded.encryptedFileKey,
       'file_nonce': uploaded.fileNonce,
+      'file_name': uploaded.fileName,
+      'file_sha256': uploaded.fileSha256Hex,
       'mime_type': uploaded.mimeType,
       'size_bytes': uploaded.sizeBytes,
+      'duration_seconds': uploaded.durationSeconds,
     });
 
     final metaSummary = payload.messageType == MessageType.audio
@@ -1245,6 +1558,45 @@ class SupabaseChatRepository implements ChatRepository {
   }
 
   @override
+  Future<void> deleteMessage({
+    required String conversationId,
+    required String messageId,
+  }) async {
+    await _client.from('messages').delete().eq('id', messageId);
+  }
+
+  @override
+  Future<void> toggleReaction({
+    required String conversationId,
+    required String messageId,
+    required String userId,
+    required String emoji,
+  }) async {
+    final existing = await _client
+        .from('message_reactions')
+        .select('emoji')
+        .eq('message_id', messageId)
+        .eq('user_id', userId)
+        .eq('emoji', emoji)
+        .maybeSingle();
+
+    if (existing != null) {
+      await _client
+          .from('message_reactions')
+          .delete()
+          .eq('message_id', messageId)
+          .eq('user_id', userId)
+          .eq('emoji', emoji);
+    } else {
+      await _client.from('message_reactions').insert({
+        'message_id': messageId,
+        'user_id': userId,
+        'emoji': emoji,
+      });
+    }
+  }
+
+  @override
   Future<int> purgeExpiredMessages() async {
     try {
       final result = await _client.rpc('purge_expired_messages');
@@ -1261,6 +1613,22 @@ class SupabaseChatRepository implements ChatRepository {
     required ConversationType type,
     List<ChatMember> initialMembers = const [],
   }) async {
+    if (type == ConversationType.direct && initialMembers.isNotEmpty) {
+      final convId = await _client.rpc(
+        'find_or_create_direct_conversation',
+        params: {'peer_user_id': initialMembers.first.userId},
+      ) as String;
+      return Conversation(
+        id: convId,
+        title: initialMembers.first.displayName,
+        type: ConversationType.direct,
+        memberCount: 2,
+        peerUserId: initialMembers.first.userId,
+        lastMessagePreview: '已建立加密對話',
+        lastMessageAt: DateTime.now(),
+      );
+    }
+
     final inserted = await _client
         .from('conversations')
         .insert({
@@ -1287,6 +1655,16 @@ class SupabaseChatRepository implements ChatRepository {
       });
     }
 
+    if (type == ConversationType.group) {
+      final groupKey = await _e2ee.generateGroupSenderKey();
+      await _distributeGroupSenderKey(
+        conversationId: convId,
+        groupKey: groupKey,
+        distributorUserId: creator.id,
+      );
+      _conversationKeys[convId] = groupKey;
+    }
+
     return Conversation(
       id: convId,
       title: title.trim(),
@@ -1308,6 +1686,15 @@ class SupabaseChatRepository implements ChatRepository {
       'user_id': member.userId,
       'role': 'member',
     });
+    // Share current group Sender Key with the newly added member.
+    final groupKey = await _resolveConversationKey(conversationId);
+    if (groupKey != null) {
+      await _distributeGroupSenderKey(
+        conversationId: conversationId,
+        groupKey: groupKey,
+        distributorUserId: actor.id,
+      );
+    }
     return fetchMembers(conversationId);
   }
 
@@ -1322,6 +1709,14 @@ class SupabaseChatRepository implements ChatRepository {
         .delete()
         .eq('conversation_id', conversationId)
         .eq('user_id', userId);
+    // Rotate group Sender Key so removed members cannot decrypt future messages.
+    final rotatedKey = await _e2ee.generateGroupSenderKey();
+    await _distributeGroupSenderKey(
+      conversationId: conversationId,
+      groupKey: rotatedKey,
+      distributorUserId: actor.id,
+    );
+    _conversationKeys[conversationId] = rotatedKey;
     return fetchMembers(conversationId);
   }
 
@@ -1376,6 +1771,9 @@ class SupabaseChatRepository implements ChatRepository {
   }
 
   @override
+  Stream<bool> watchConnectionStatus() => _connectionController.stream;
+
+  @override
   Future<void> trackPresence(AppUser user) async {
     _presenceChannel ??= _client.channel('whistle:presence');
     final channel = _presenceChannel!;
@@ -1392,6 +1790,9 @@ class SupabaseChatRepository implements ChatRepository {
         _onlineController.add(Set<String>.unmodifiable(online));
       }
     }).subscribe((status, _) async {
+      if (!_connectionController.isClosed) {
+        _connectionController.add(status == RealtimeSubscribeStatus.subscribed);
+      }
       if (status == RealtimeSubscribeStatus.subscribed) {
         await channel.track({
           'user_id': user.id,
@@ -1454,6 +1855,7 @@ class SupabaseChatRepository implements ChatRepository {
     }
     _conversationsController.close();
     _onlineController.close();
+    _connectionController.close();
     for (final ctrl in _messageControllers.values) {
       ctrl.close();
     }

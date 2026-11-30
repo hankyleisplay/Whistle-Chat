@@ -46,6 +46,76 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
     }
   }
 
+  Future<void> _showForgotPasswordDialog(BuildContext context) async {
+    final resetEmailController =
+        TextEditingController(text: _emailController.text.trim());
+    String? error;
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: const Text('重設密碼'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text('輸入你的註冊信箱，我們會寄送重設密碼連結給你。'),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: resetEmailController,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(labelText: '電子郵件'),
+                  ),
+                  if (error != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      error!,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: const Text('取消'),
+                ),
+                FilledButton(
+                  onPressed: () async {
+                    final err = await ref
+                        .read(authControllerProvider.notifier)
+                        .resetPassword(resetEmailController.text);
+                    if (err != null) {
+                      setDialogState(() => error = err);
+                      return;
+                    }
+                    if (!dialogContext.mounted) return;
+                    Navigator.of(dialogContext).pop();
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(this.context).showSnackBar(
+                      const SnackBar(
+                        content: Text('已寄出重設密碼信件，請檢查你的收件匣。'),
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
+                  },
+                  child: const Text('寄送重設信'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+    resetEmailController.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final config = ref.watch(appConfigProvider);
@@ -247,8 +317,18 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                                     return null;
                                   },
                                 ),
+                                if (!_isSignUpMode)
+                                  Align(
+                                    alignment: Alignment.centerRight,
+                                    child: TextButton(
+                                      key: const Key('forgot_password_button'),
+                                      onPressed: () =>
+                                          _showForgotPasswordDialog(context),
+                                      child: const Text('忘記密碼？'),
+                                    ),
+                                  ),
                                 if (authState.errorMessage != null) ...[
-                                  const SizedBox(height: 12),
+                                  const SizedBox(height: 8),
                                   Container(
                                     padding: const EdgeInsets.symmetric(
                                       horizontal: 12,
@@ -268,7 +348,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                                     ),
                                   ),
                                 ],
-                                const SizedBox(height: 20),
+                                const SizedBox(height: 16),
                                 GradientButton(
                                   onPressed:
                                       authState.isLoading ? null : _submit,
@@ -287,7 +367,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                                               : '登入 Whistle-Chat',
                                         ),
                                 ),
-                                if (!config.isSupabaseConfigured) ...[
+                                if (config.showDemoFeatures) ...[
                                   const SizedBox(height: 12),
                                   OutlinedButton.icon(
                                     key: const Key('demo_sign_in_button'),

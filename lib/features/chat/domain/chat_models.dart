@@ -91,6 +91,10 @@ class ChatMessage {
     this.attachmentMeta,
     this.attachment,
     this.readByCount = 0,
+    this.replyToMessageId,
+    this.replyToSenderName,
+    this.replyToPreview,
+    this.reactions = const {},
   });
 
   final String id;
@@ -107,9 +111,16 @@ class ChatMessage {
   final String? attachmentMeta;
   final UploadedAttachment? attachment;
   final int readByCount;
+  final String? replyToMessageId;
+  final String? replyToSenderName;
+  final String? replyToPreview;
+
+  /// Map of emoji -> list of user IDs who reacted with that emoji.
+  final Map<String, List<String>> reactions;
 
   bool get isDisappearing => expiresAt != null;
   bool get isOptimistic => status == MessageDeliveryStatus.sending;
+  bool get hasReply => replyToMessageId != null && replyToPreview != null;
 
   ChatMessage copyWith({
     String? id,
@@ -117,6 +128,10 @@ class ChatMessage {
     DateTime? expiresAt,
     UploadedAttachment? attachment,
     int? readByCount,
+    String? replyToMessageId,
+    String? replyToSenderName,
+    String? replyToPreview,
+    Map<String, List<String>>? reactions,
   }) {
     return ChatMessage(
       id: id ?? this.id,
@@ -133,6 +148,10 @@ class ChatMessage {
       attachmentMeta: attachmentMeta,
       attachment: attachment ?? this.attachment,
       readByCount: readByCount ?? this.readByCount,
+      replyToMessageId: replyToMessageId ?? this.replyToMessageId,
+      replyToSenderName: replyToSenderName ?? this.replyToSenderName,
+      replyToPreview: replyToPreview ?? this.replyToPreview,
+      reactions: reactions ?? this.reactions,
     );
   }
 }

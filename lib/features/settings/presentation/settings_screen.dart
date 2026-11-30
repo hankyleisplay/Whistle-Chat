@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:whistle_chat/core/config/app_config.dart';
@@ -9,6 +10,7 @@ import 'package:whistle_chat/features/auth/presentation/auth_controller.dart';
 import 'package:whistle_chat/features/call/presentation/call_controller.dart';
 import 'package:whistle_chat/features/crypto/domain/e2ee_service.dart';
 import 'package:whistle_chat/features/crypto/presentation/crypto_controller.dart';
+import 'package:whistle_chat/features/notifications/data/push_notification_service.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -443,7 +445,41 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ),
               ),
               const SizedBox(height: 16),
+              _PushNotificationsCard(),
+              const SizedBox(height: 16),
               _WebRtcIceCard(),
+              const SizedBox(height: 16),
+              Card(
+                child: Column(
+                  children: [
+                    ListTile(
+                      key: const Key('open_privacy_policy_button'),
+                      leading: const Icon(Icons.policy_outlined),
+                      title: const Text('隱私權政策與服務條款'),
+                      subtitle: const Text('檢視零知識加密承諾與資料刪除權利'),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () => context.push('/privacy'),
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      key: const Key('delete_account_button'),
+                      leading: Icon(
+                        Icons.delete_forever_outlined,
+                        color: colorScheme.error,
+                      ),
+                      title: Text(
+                        '永久刪除帳號',
+                        style: TextStyle(
+                          color: colorScheme.error,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      subtitle: const Text('立即清除個人檔案、裝置金鑰、推播 Token 與本機快取'),
+                      onTap: () => _confirmDeleteAccount(context),
+                    ),
+                  ],
+                ),
+              ),
               const SizedBox(height: 20),
               OutlinedButton.icon(
                 onPressed: () =>
@@ -463,6 +499,80 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         ),
       ),
     ),
+    );
+  }
+
+  Future<void> _confirmDeleteAccount(BuildContext context) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('確定要永久刪除帳號？'),
+        content: const Text(
+          '此操作無法復原。系統會永久刪除你的個人檔案、公開金鑰、群組成員關聯、推播 Token 以及此裝置上的本地快取與私鑰。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(dialogContext).colorScheme.error,
+            ),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('確認永久刪除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    final err = await ref.read(authControllerProvider.notifier).deleteAccount();
+    if (!mounted) return;
+    if (err != null) {
+      ScaffoldMessenger.of(this.context).showSnackBar(
+        SnackBar(content: Text(err), behavior: SnackBarBehavior.floating),
+      );
+    }
+  }
+}
+
+class _PushNotificationsCard extends ConsumerWidget {
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final pushState = ref.watch(pushNotificationControllerProvider);
+    final theme = Theme.of(context);
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.notifications_active_outlined),
+                const SizedBox(width: 8),
+                Text(
+                  '背景加密推播通知（FCM）',
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('啟用背景訊息與來電提醒'),
+              subtitle: Text(pushState.statusLabel),
+              value: pushState.enabled,
+              onChanged: (value) => ref
+                  .read(pushNotificationControllerProvider.notifier)
+                  .setEnabled(value),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

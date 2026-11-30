@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -31,6 +32,8 @@ class ChatRoomPane extends ConsumerStatefulWidget {
 }
 
 class _ChatRoomPaneState extends ConsumerState<ChatRoomPane> {
+  static const _quickReactions = ['👍', '❤️', '😂', '😮', '🔥', '🎉'];
+
   final _messageController = TextEditingController();
   final _scrollController = ScrollController();
   bool _isRecordingVoice = false;
@@ -76,6 +79,94 @@ class _ChatRoomPaneState extends ConsumerState<ChatRoomPane> {
     );
   }
 
+  void _openMessageActions(ChatMessage message, {required bool isMe}) {
+    if (message.type == MessageType.system) return;
+
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Quick Emoji Reaction Bar
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: _quickReactions.map((emoji) {
+                    return InkWell(
+                      key: Key('react_${emoji}_${message.id}'),
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () {
+                        Navigator.of(sheetContext).pop();
+                        ref
+                            .read(chatControllerProvider.notifier)
+                            .toggleReaction(message.id, emoji);
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: Text(emoji, style: const TextStyle(fontSize: 26)),
+                      ),
+                    );
+                  }).toList(),
+                ),
+                const Divider(),
+                ListTile(
+                  key: const Key('reply_message_action'),
+                  leading: const Icon(Icons.reply_rounded),
+                  title: const Text('回覆此訊息'),
+                  onTap: () {
+                    Navigator.of(sheetContext).pop();
+                    ref
+                        .read(chatControllerProvider.notifier)
+                        .setReplyingTo(message);
+                  },
+                ),
+                ListTile(
+                  leading: const Icon(Icons.copy_rounded),
+                  title: const Text('複製內容'),
+                  onTap: () async {
+                    Navigator.of(sheetContext).pop();
+                    await Clipboard.setData(ClipboardData(text: message.content));
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('已複製訊息內容'),
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
+                  },
+                ),
+                if (isMe)
+                  ListTile(
+                    key: const Key('delete_message_action'),
+                    leading: Icon(
+                      Icons.delete_outline_rounded,
+                      color: Theme.of(sheetContext).colorScheme.error,
+                    ),
+                    title: Text(
+                      '收回並刪除訊息',
+                      style: TextStyle(
+                        color: Theme.of(sheetContext).colorScheme.error,
+                      ),
+                    ),
+                    onTap: () {
+                      Navigator.of(sheetContext).pop();
+                      ref
+                          .read(chatControllerProvider.notifier)
+                          .deleteMessage(message.id);
+                    },
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   void _openAttachmentSheet() {
     final config = ref.read(appConfigProvider);
     final picker = ref.read(mediaPickerServiceProvider);
@@ -118,7 +209,7 @@ class _ChatRoomPaneState extends ConsumerState<ChatRoomPane> {
                     if (payload != null) await _sendMedia(payload);
                   },
                 ),
-                if (!config.isSupabaseConfigured) ...[
+                if (config.showDemoFeatures) ...[
                   const Divider(),
                   ListTile(
                     key: const Key('send_demo_image_option'),
@@ -198,7 +289,6 @@ class _ChatRoomPaneState extends ConsumerState<ChatRoomPane> {
     return AmbientBackdrop(
       child: Column(
         children: [
-          // Modern frosted top bar
           Container(
             height: 70,
             padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -350,6 +440,32 @@ class _ChatRoomPaneState extends ConsumerState<ChatRoomPane> {
               ],
             ),
           ),
+          if (!state.isConnected)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+              color: colorScheme.errorContainer.withValues(alpha: 0.7),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  SizedBox(
+                    width: 12,
+                    height: 12,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: colorScheme.onErrorContainer,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '即時連線中斷，正在自動重新連線…',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: colorScheme.onErrorContainer,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           if (conversation.disappearingTimer != DisappearingTimer.off)
             Container(
               width: double.infinity,
@@ -384,18 +500,44 @@ class _ChatRoomPaneState extends ConsumerState<ChatRoomPane> {
           Expanded(
             child: ListView.builder(
               controller: _scrollController,
-              padding: const EdgeInsets.fromLTRB(16, 18, 16, 12),
-              itemCount: messages.length,
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+              itemCount: messages.length +
+                  (state.hasMoreHistory && messages.length >= 50 ? 1 : 0),
               itemBuilder: (context, index) {
-                final message = messages[index];
+                final showLoadMore =
+                    state.hasMoreHistory && messages.length >= 50;
+                if (showLoadMore && index == 0) {
+                  return Center(
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: OutlinedButton(
+                        onPressed: state.isLoadingOlder
+                            ? null
+                            : () => ref
+                                .read(chatControllerProvider.notifier)
+                                .loadOlderMessages(),
+                        child: Text(
+                          state.isLoadingOlder ? '載入中…' : '載入更早的訊息',
+                        ),
+                      ),
+                    ),
+                  );
+                }
+
+                final message = messages[showLoadMore ? index - 1 : index];
                 final isMe =
                     currentUser != null && message.senderId == currentUser.id;
                 return _MessageBubble(
                   message: message,
+                  currentUserId: currentUser?.id,
                   isMe: isMe,
                   isGroup: conversation.type == ConversationType.group,
                   showSenderName:
                       conversation.type == ConversationType.group && !isMe,
+                  onLongPress: () => _openMessageActions(message, isMe: isMe),
+                  onToggleReaction: (emoji) => ref
+                      .read(chatControllerProvider.notifier)
+                      .toggleReaction(message.id, emoji),
                   onRetry: message.status == MessageDeliveryStatus.failed
                       ? () => ref
                           .read(chatControllerProvider.notifier)
@@ -438,6 +580,59 @@ class _ChatRoomPaneState extends ConsumerState<ChatRoomPane> {
                       ),
                     ],
                   ),
+                ),
+              ),
+            ),
+          if (state.replyingTo != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 4, 18, 2),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                decoration: BoxDecoration(
+                  color: palette.elevatedBg.withValues(alpha: 0.95),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: AppTheme.brandSeed.withValues(alpha: 0.4),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.reply_rounded,
+                      size: 16,
+                      color: AppTheme.brandSeed,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '回覆 ${state.replyingTo!.senderName}',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: AppTheme.brandSeed,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          Text(
+                            state.replyingTo!.content,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => ref
+                          .read(chatControllerProvider.notifier)
+                          .setReplyingTo(null),
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -559,16 +754,22 @@ class _ChatRoomPaneState extends ConsumerState<ChatRoomPane> {
 class _MessageBubble extends StatelessWidget {
   const _MessageBubble({
     required this.message,
+    required this.currentUserId,
     required this.isMe,
     required this.isGroup,
     required this.showSenderName,
+    required this.onLongPress,
+    required this.onToggleReaction,
     this.onRetry,
   });
 
   final ChatMessage message;
+  final String? currentUserId;
   final bool isMe;
   final bool isGroup;
   final bool showSenderName;
+  final VoidCallback onLongPress;
+  final ValueChanged<String> onToggleReaction;
   final VoidCallback? onRetry;
 
   IconData _statusIcon(MessageDeliveryStatus status) {
@@ -637,121 +838,218 @@ class _MessageBubble extends StatelessWidget {
       alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 460),
-        child: Container(
-          margin: const EdgeInsets.only(bottom: 10),
-          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
-          decoration: BoxDecoration(
-            gradient: isMe ? AppTheme.outgoingBubbleGradient : null,
-            color: isMe ? null : palette.incomingBubble,
-            border: isMe ? null : Border.all(color: palette.subtleBorder),
-            borderRadius: BorderRadius.only(
-              topLeft: const Radius.circular(20),
-              topRight: const Radius.circular(20),
-              bottomLeft: Radius.circular(isMe ? 20 : 6),
-              bottomRight: Radius.circular(isMe ? 6 : 20),
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: isMe
-                    ? AppTheme.brandSeed.withValues(alpha: 0.22)
-                    : Colors.black.withValues(alpha: 0.08),
-                blurRadius: 14,
-                offset: const Offset(0, 5),
-              ),
-            ],
-          ),
-          child: Opacity(
-            opacity: message.isOptimistic ? 0.82 : 1,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (showSenderName) ...[
-                  Text(
-                    message.senderName,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: AppTheme.brandSeed,
-                      fontWeight: FontWeight.w700,
-                    ),
+        child: Column(
+          crossAxisAlignment:
+              isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+          children: [
+            GestureDetector(
+              onLongPress: onLongPress,
+              onSecondaryTap: onLongPress,
+              child: Container(
+                margin: EdgeInsets.only(
+                  bottom: message.reactions.isEmpty ? 10 : 4,
+                ),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 15,
+                  vertical: 11,
+                ),
+                decoration: BoxDecoration(
+                  gradient: isMe ? AppTheme.outgoingBubbleGradient : null,
+                  color: isMe ? null : palette.incomingBubble,
+                  border: isMe ? null : Border.all(color: palette.subtleBorder),
+                  borderRadius: BorderRadius.only(
+                    topLeft: const Radius.circular(20),
+                    topRight: const Radius.circular(20),
+                    bottomLeft: Radius.circular(isMe ? 20 : 6),
+                    bottomRight: Radius.circular(isMe ? 6 : 20),
                   ),
-                  const SizedBox(height: 4),
-                ],
-                if (isMedia)
-                  EncryptedMediaBubble(
-                    message: message,
-                    textColor: textColor,
-                    subtleColor: subtleColor,
-                  )
-                else
-                  Text(
-                    message.content,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: textColor,
-                      height: 1.4,
+                  boxShadow: [
+                    BoxShadow(
+                      color: isMe
+                          ? AppTheme.brandSeed.withValues(alpha: 0.22)
+                          : Colors.black.withValues(alpha: 0.08),
+                      blurRadius: 14,
+                      offset: const Offset(0, 5),
                     ),
-                  ),
-                const SizedBox(height: 5),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (message.isDisappearing) ...[
-                      Icon(
-                        Icons.local_fire_department_rounded,
-                        size: 12,
-                        color: isMe
-                            ? Colors.amberAccent
-                            : AppTheme.disappearingAmber,
-                      ),
-                      const SizedBox(width: 4),
-                    ],
-                    Text(
-                      DateFormat('HH:mm').format(message.createdAt),
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: subtleColor,
-                        fontSize: 11,
-                      ),
-                    ),
-                    if (isMe) ...[
-                      const SizedBox(width: 4),
-                      Icon(
-                        _statusIcon(message.status),
-                        size: 14,
-                        color: message.status == MessageDeliveryStatus.failed
-                            ? Colors.amberAccent
-                            : message.status == MessageDeliveryStatus.read
-                                ? Colors.lightGreenAccent
-                                : subtleColor,
-                      ),
-                      if (message.status == MessageDeliveryStatus.read &&
-                          isGroup &&
-                          message.readByCount > 0) ...[
-                        const SizedBox(width: 3),
-                        Text(
-                          '已讀 ${message.readByCount}',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: subtleColor,
-                            fontSize: 10,
-                          ),
-                        ),
-                      ],
-                      if (onRetry != null) ...[
-                        const SizedBox(width: 6),
-                        InkWell(
-                          onTap: onRetry,
-                          child: Text(
-                            '重試',
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: Colors.amberAccent,
-                              decoration: TextDecoration.underline,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
                   ],
                 ),
-              ],
+                child: Opacity(
+                  opacity: message.isOptimistic ? 0.82 : 1,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (showSenderName) ...[
+                        Text(
+                          message.senderName,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: AppTheme.brandSeed,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                      ],
+                      if (message.hasReply) ...[
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 7),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isMe
+                                ? Colors.black.withValues(alpha: 0.18)
+                                : palette.elevatedBg,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border(
+                              left: BorderSide(
+                                color: isMe ? Colors.white70 : AppTheme.brandSeed,
+                                width: 3,
+                              ),
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                message.replyToSenderName ?? '回覆',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: isMe ? Colors.white : AppTheme.brandSeed,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              Text(
+                                message.replyToPreview!,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: subtleColor,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      if (isMedia)
+                        EncryptedMediaBubble(
+                          message: message,
+                          textColor: textColor,
+                          subtleColor: subtleColor,
+                        )
+                      else
+                        Text(
+                          message.content,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: textColor,
+                            height: 1.4,
+                          ),
+                        ),
+                      const SizedBox(height: 5),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (message.isDisappearing) ...[
+                            Icon(
+                              Icons.local_fire_department_rounded,
+                              size: 12,
+                              color: isMe
+                                  ? Colors.amberAccent
+                                  : AppTheme.disappearingAmber,
+                            ),
+                            const SizedBox(width: 4),
+                          ],
+                          Text(
+                            DateFormat('HH:mm').format(message.createdAt),
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: subtleColor,
+                              fontSize: 11,
+                            ),
+                          ),
+                          if (isMe) ...[
+                            const SizedBox(width: 4),
+                            Icon(
+                              _statusIcon(message.status),
+                              size: 14,
+                              color: message.status ==
+                                      MessageDeliveryStatus.failed
+                                  ? Colors.amberAccent
+                                  : message.status == MessageDeliveryStatus.read
+                                      ? Colors.lightGreenAccent
+                                      : subtleColor,
+                            ),
+                            if (message.status == MessageDeliveryStatus.read &&
+                                isGroup &&
+                                message.readByCount > 0) ...[
+                              const SizedBox(width: 3),
+                              Text(
+                                '已讀 ${message.readByCount}',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: subtleColor,
+                                  fontSize: 10,
+                                ),
+                              ),
+                            ],
+                            if (onRetry != null) ...[
+                              const SizedBox(width: 6),
+                              InkWell(
+                                onTap: onRetry,
+                                child: Text(
+                                  '重試',
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: Colors.amberAccent,
+                                    decoration: TextDecoration.underline,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
-          ),
+            if (message.reactions.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: message.reactions.entries.map((entry) {
+                    final reactedByMe =
+                        currentUserId != null &&
+                        entry.value.contains(currentUserId);
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () => onToggleReaction(entry.key),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: reactedByMe
+                              ? AppTheme.brandSeed.withValues(alpha: 0.2)
+                              : palette.elevatedBg,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: reactedByMe
+                                ? AppTheme.brandSeed
+                                : palette.subtleBorder,
+                          ),
+                        ),
+                        child: Text(
+                          '${entry.key} ${entry.value.length}',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+          ],
         ),
       ),
     );

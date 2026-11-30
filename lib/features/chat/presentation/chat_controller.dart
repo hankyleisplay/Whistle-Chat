@@ -20,9 +20,13 @@ class ChatState {
     this.typingUsersByConversation = const {},
     this.onlineUserIds = const {},
     this.selectedConversationId,
+    this.replyingTo,
     this.searchQuery = '',
     this.filter = ConversationFilter.all,
     this.isLoading = false,
+    this.isLoadingOlder = false,
+    this.hasMoreHistory = true,
+    this.isConnected = true,
     this.isHydratedFromCache = false,
   });
 
@@ -32,9 +36,13 @@ class ChatState {
   final Map<String, List<String>> typingUsersByConversation;
   final Set<String> onlineUserIds;
   final String? selectedConversationId;
+  final ChatMessage? replyingTo;
   final String searchQuery;
   final ConversationFilter filter;
   final bool isLoading;
+  final bool isLoadingOlder;
+  final bool hasMoreHistory;
+  final bool isConnected;
   final bool isHydratedFromCache;
 
   Conversation? get selectedConversation {
@@ -86,9 +94,14 @@ class ChatState {
     Set<String>? onlineUserIds,
     String? selectedConversationId,
     bool clearSelectedConversation = false,
+    ChatMessage? replyingTo,
+    bool clearReplyingTo = false,
     String? searchQuery,
     ConversationFilter? filter,
     bool? isLoading,
+    bool? isLoadingOlder,
+    bool? hasMoreHistory,
+    bool? isConnected,
     bool? isHydratedFromCache,
   }) {
     return ChatState(
@@ -103,9 +116,13 @@ class ChatState {
       selectedConversationId: clearSelectedConversation
           ? null
           : (selectedConversationId ?? this.selectedConversationId),
+      replyingTo: clearReplyingTo ? null : (replyingTo ?? this.replyingTo),
       searchQuery: searchQuery ?? this.searchQuery,
       filter: filter ?? this.filter,
       isLoading: isLoading ?? this.isLoading,
+      isLoadingOlder: isLoadingOlder ?? this.isLoadingOlder,
+      hasMoreHistory: hasMoreHistory ?? this.hasMoreHistory,
+      isConnected: isConnected ?? this.isConnected,
       isHydratedFromCache: isHydratedFromCache ?? this.isHydratedFromCache,
     );
   }
@@ -121,6 +138,7 @@ class ChatController extends Notifier<ChatState> {
   final _uuid = const Uuid();
   StreamSubscription<List<Conversation>>? _convSub;
   StreamSubscription<Set<String>>? _onlineSub;
+  StreamSubscription<bool>? _connSub;
   StreamSubscription<List<ChatMessage>>? _activeMsgSub;
   StreamSubscription<List<String>>? _activeTypingSub;
   Timer? _typingDebounce;
@@ -149,6 +167,11 @@ class ChatController extends Notifier<ChatState> {
       );
     });
 
+    _connSub?.cancel();
+    _connSub = repo.watchConnectionStatus().listen((connected) {
+      state = state.copyWith(isConnected: connected);
+    });
+
     _expirySweepTimer?.cancel();
     if (sweepInterval != null) {
       _expirySweepTimer = Timer.periodic(
@@ -162,6 +185,7 @@ class ChatController extends Notifier<ChatState> {
       _expirySweepTimer?.cancel();
       _convSub?.cancel();
       _onlineSub?.cancel();
+      _connSub?.cancel();
       _activeMsgSub?.cancel();
       _activeTypingSub?.cancel();
     });
@@ -170,7 +194,6 @@ class ChatController extends Notifier<ChatState> {
     return const ChatState(isLoading: true);
   }
 
-  /// Purges expired disappearing messages from state, local cache, and backend.
   Future<int> purgeExpiredMessages() async {
     final now = DateTime.now();
     final cache = ref.read(chatCacheStoreProvider);
@@ -219,7 +242,6 @@ class ChatController extends Notifier<ChatState> {
     final cache = ref.read(chatCacheStoreProvider);
     final currentUser = ref.read(authControllerProvider).user;
 
-    // 1. Hydrate immediately from local Drift/Memory cache for instant startup.
     final cachedConvs = await cache.getCachedConversations();
     if (cachedConvs.isNotEmpty) {
       final firstId = state.selectedConversationId ?? cachedConvs.first.id;
@@ -240,7 +262,6 @@ class ChatController extends Notifier<ChatState> {
       await repo.trackPresence(currentUser);
     }
 
-    // 2. Sync authoritative state from repository & persist to local cache.
     final conversations = await repo.fetchConversations();
     await cache.saveConversations(conversations);
 
@@ -304,10 +325,11 @@ class ChatController extends Notifier<ChatState> {
     final repo = ref.read(chatRepositoryProvider);
     final cache = ref.read(chatCacheStoreProvider);
 
-    // Show cached messages immediately before network round-trip.
     final cached = await cache.getCachedMessages(conversationId);
     state = state.copyWith(
       selectedConversationId: conversationId,
+      clearReplyingTo: true,
+      hasMoreHistory: true,
       messagesByConversation: {
         ...state.messagesByConversation,
         if (cached.isNotEmpty) conversationId: cached,
@@ -330,6 +352,7 @@ class ChatController extends Notifier<ChatState> {
     state = state.copyWith(
       conversations: conversations,
       selectedConversationId: conversationId,
+      hasMoreHistory: refreshedMessages.length >= 50,
       messagesByConversation: {
         ...state.messagesByConversation,
         conversationId: refreshedMessages,
@@ -341,10 +364,51 @@ class ChatController extends Notifier<ChatState> {
     );
   }
 
+  Future<void> loadOlderMessages() async {
+    final conversationId = state.selectedConversationId;
+    final current = state.activeMessages;
+    if (conversationId == null ||
+        state.isLoadingOlder ||
+        !state.hasMoreHistory ||
+        current.isEmpty) {
+      return;
+    }
+
+    state = state.copyWith(isLoadingOlder: true);
+    final older = await ref.read(chatRepositoryProvider).fetchMessages(
+          conversationId,
+          limit: 30,
+          before: current.first.createdAt,
+        );
+
+    final existingIds = current.map((m) => m.id).toSet();
+    final uniqueOlder = older.where((m) => !existingIds.contains(m.id)).toList();
+
+    state = state.copyWith(
+      isLoadingOlder: false,
+      hasMoreHistory: uniqueOlder.length >= 30,
+      messagesByConversation: {
+        ...state.messagesByConversation,
+        conversationId: [...uniqueOlder, ...current],
+      },
+    );
+  }
+
+  void setReplyingTo(ChatMessage? message) {
+    if (message == null) {
+      state = state.copyWith(clearReplyingTo: true);
+    } else {
+      state = state.copyWith(replyingTo: message);
+    }
+  }
+
   void clearSelection() {
     _activeMsgSub?.cancel();
     _activeTypingSub?.cancel();
-    state = state.copyWith(clearSelectedConversation: true);
+    state = state.copyWith(
+      clearSelectedConversation: true,
+      clearReplyingTo: true,
+    );
   }
 
   void setSearchQuery(String query) {
@@ -355,7 +419,6 @@ class ChatController extends Notifier<ChatState> {
     state = state.copyWith(filter: filter);
   }
 
-  /// Sends a typing broadcast with automatic 2.5s idle reset.
   void notifyComposerChanged(String text) {
     final conversation = state.selectedConversation;
     final user = ref.read(authControllerProvider).user;
@@ -396,14 +459,13 @@ class ChatController extends Notifier<ChatState> {
     });
   }
 
-  /// Optimistic UI send: immediately renders & caches the pending message,
-  /// reconciles with the confirmed server message, or marks failed for retry.
   Future<void> sendMessage(String text) async {
     final trimmed = text.trim();
     final conversation = state.selectedConversation;
     final currentUser = ref.read(authControllerProvider).user;
     if (trimmed.isEmpty || conversation == null || currentUser == null) return;
 
+    final replyTarget = state.replyingTo;
     notifyComposerChanged('');
 
     final repo = ref.read(chatRepositoryProvider);
@@ -424,6 +486,9 @@ class ChatController extends Notifier<ChatState> {
       createdAt: now,
       status: MessageDeliveryStatus.sending,
       expiresAt: expiresAt,
+      replyToMessageId: replyTarget?.id,
+      replyToSenderName: replyTarget?.senderName,
+      replyToPreview: replyTarget?.content,
     );
 
     final existing = state.messagesByConversation[conversation.id] ?? const [];
@@ -438,6 +503,7 @@ class ChatController extends Notifier<ChatState> {
     }).toList();
 
     state = state.copyWith(
+      clearReplyingTo: true,
       conversations: optimisticConvs,
       messagesByConversation: {
         ...state.messagesByConversation,
@@ -452,6 +518,7 @@ class ChatController extends Notifier<ChatState> {
         sender: currentUser,
         content: trimmed,
         timer: conversation.disappearingTimer,
+        replyTo: replyTarget,
       );
       await cache.deleteMessage(optimisticId);
 
@@ -486,6 +553,50 @@ class ChatController extends Notifier<ChatState> {
     }
   }
 
+  Future<void> toggleReaction(String messageId, String emoji) async {
+    final conversationId = state.selectedConversationId;
+    final userId = ref.read(authControllerProvider).user?.id;
+    if (conversationId == null || userId == null) return;
+
+    final repo = ref.read(chatRepositoryProvider);
+    await repo.toggleReaction(
+      conversationId: conversationId,
+      messageId: messageId,
+      userId: userId,
+      emoji: emoji,
+    );
+    final updatedMessages = await repo.fetchMessages(conversationId);
+    state = state.copyWith(
+      messagesByConversation: {
+        ...state.messagesByConversation,
+        conversationId: updatedMessages,
+      },
+    );
+  }
+
+  Future<void> deleteMessage(String messageId) async {
+    final conversationId = state.selectedConversationId;
+    if (conversationId == null) return;
+
+    final repo = ref.read(chatRepositoryProvider);
+    final cache = ref.read(chatCacheStoreProvider);
+    await repo.deleteMessage(
+      conversationId: conversationId,
+      messageId: messageId,
+    );
+    await cache.deleteMessage(messageId);
+
+    final updatedMessages = await repo.fetchMessages(conversationId);
+    final updatedConversations = await repo.fetchConversations();
+    state = state.copyWith(
+      conversations: updatedConversations,
+      messagesByConversation: {
+        ...state.messagesByConversation,
+        conversationId: updatedMessages,
+      },
+    );
+  }
+
   Future<void> retryFailedMessage(ChatMessage failedMessage) async {
     final cache = ref.read(chatCacheStoreProvider);
     final currentList =
@@ -502,7 +613,6 @@ class ChatController extends Notifier<ChatState> {
     await sendMessage(failedMessage.content);
   }
 
-  /// Encrypts and uploads a media or voice attachment, then updates state & cache.
   Future<void> sendMediaMessage(
     MediaPayload payload, {
     String caption = '',

@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:whistle_chat/features/auth/presentation/auth_controller.dart';
 import 'package:whistle_chat/features/auth/presentation/auth_screen.dart';
 import 'package:whistle_chat/features/chat/presentation/chat_shell_screen.dart';
+import 'package:whistle_chat/features/settings/presentation/privacy_policy_screen.dart';
 import 'package:whistle_chat/features/settings/presentation/settings_screen.dart';
 
 class _RouterRefreshNotifier extends ChangeNotifier {
@@ -23,12 +24,13 @@ final routerProvider = Provider<GoRouter>((ref) {
     refreshListenable: refreshNotifier,
     redirect: (context, state) {
       final isAuthenticated = ref.read(authControllerProvider).isAuthenticated;
-      final isOnAuthRoute = state.matchedLocation == '/auth';
+      final loc = state.matchedLocation;
+      final isPublicRoute = loc == '/auth' || loc == '/privacy';
 
-      if (!isAuthenticated && !isOnAuthRoute) {
+      if (!isAuthenticated && !isPublicRoute) {
         return '/auth';
       }
-      if (isAuthenticated && isOnAuthRoute) {
+      if (isAuthenticated && loc == '/auth') {
         return '/chats';
       }
       return null;
@@ -45,6 +47,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/settings',
         builder: (context, state) => const SettingsScreen(),
+      ),
+      GoRoute(
+        path: '/privacy',
+        builder: (context, state) => const PrivacyPolicyScreen(),
       ),
     ],
   );
