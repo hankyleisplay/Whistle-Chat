@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:whistle_chat/core/config/app_config.dart';
 import 'package:whistle_chat/core/theme/app_theme.dart';
 import 'package:whistle_chat/core/theme/theme_controller.dart';
+import 'package:whistle_chat/core/widgets/modern_widgets.dart';
 import 'package:whistle_chat/features/auth/presentation/auth_controller.dart';
 import 'package:whistle_chat/features/call/presentation/call_controller.dart';
 import 'package:whistle_chat/features/crypto/domain/e2ee_service.dart';
@@ -256,31 +257,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
     return Scaffold(
       appBar: AppBar(title: const Text('設定與隱私')),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 640),
-          child: ListView(
-            padding: const EdgeInsets.all(20),
-            children: [
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(20),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        children: [
-                          CircleAvatar(
-                            radius: 26,
-                            backgroundColor: colorScheme.primaryContainer,
-                            foregroundColor: colorScheme.onPrimaryContainer,
-                            child: Text(
-                              user?.initials ?? 'W',
-                              style: theme.textTheme.titleMedium?.copyWith(
-                                fontWeight: FontWeight.w700,
-                              ),
+      body: AmbientBackdrop(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 640),
+            child: ListView(
+              padding: const EdgeInsets.all(20),
+              children: [
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            GradientAvatar(
+                              seed: user?.id ?? 'self',
+                              initials: user?.initials ?? 'W',
+                              radius: 28,
+                              isOnline: true,
                             ),
-                          ),
                           const SizedBox(width: 14),
                           Expanded(
                             child: Column(
@@ -465,6 +462,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           ),
         ),
       ),
+    ),
     );
   }
 }

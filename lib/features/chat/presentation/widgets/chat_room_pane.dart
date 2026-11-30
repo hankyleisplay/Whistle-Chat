@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:whistle_chat/core/config/app_config.dart';
 import 'package:whistle_chat/core/theme/app_theme.dart';
+import 'package:whistle_chat/core/widgets/modern_widgets.dart';
 import 'package:whistle_chat/features/auth/presentation/auth_controller.dart';
 import 'package:whistle_chat/features/call/domain/call_models.dart';
 import 'package:whistle_chat/features/call/presentation/call_controller.dart';
@@ -161,25 +162,31 @@ class _ChatRoomPaneState extends ConsumerState<ChatRoomPane> {
     final typingUsers = state.activeTypingUsers;
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final palette = context.palette;
 
     if (conversation == null) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.forum_outlined,
-              size: 56,
-              color: colorScheme.onSurfaceVariant.withValues(alpha: 0.45),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              '選擇一個對話開始加密聊天',
-              style: theme.textTheme.titleMedium?.copyWith(
-                color: colorScheme.onSurfaceVariant,
+      return AmbientBackdrop(
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const WhistleBrandMark(size: 62),
+              const SizedBox(height: 16),
+              Text(
+                '選擇一個對話開始加密聊天',
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
               ),
-            ),
-          ],
+              const SizedBox(height: 6),
+              Text(
+                '所有訊息、檔案與語音通話皆受端對端加密保護',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
         ),
       );
     }
@@ -188,284 +195,363 @@ class _ChatRoomPaneState extends ConsumerState<ChatRoomPane> {
     final isPeerVerified = conversation.peerUserId != null &&
         cryptoState.isPeerVerified(conversation.peerUserId!);
 
-    return Column(
-      children: [
-        Container(
-          height: 66,
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          decoration: BoxDecoration(
-            color: colorScheme.surface,
-            border: Border(
-              bottom: BorderSide(
-                color: colorScheme.outlineVariant.withValues(alpha: 0.4),
+    return AmbientBackdrop(
+      child: Column(
+        children: [
+          // Modern frosted top bar
+          Container(
+            height: 70,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            decoration: BoxDecoration(
+              color: palette.panelBg.withValues(alpha: 0.92),
+              border: Border(
+                bottom: BorderSide(color: palette.subtleBorder),
               ),
             ),
-          ),
-          child: Row(
-            children: [
-              if (widget.showBackButton)
-                IconButton(
-                  tooltip: '返回列表',
-                  onPressed: widget.onBack,
-                  icon: const Icon(Icons.arrow_back_rounded),
+            child: Row(
+              children: [
+                if (widget.showBackButton) ...[
+                  GlassIconButton(
+                    tooltip: '返回列表',
+                    icon: Icons.arrow_back_rounded,
+                    onPressed: widget.onBack,
+                  ),
+                  const SizedBox(width: 10),
+                ],
+                GradientAvatar(
+                  seed: conversation.id,
+                  initials: conversation.initials,
+                  radius: 20,
+                  isGroup: conversation.type == ConversationType.group,
+                  isOnline: conversation.isOnline,
                 ),
-              CircleAvatar(
-                radius: 18,
-                backgroundColor: colorScheme.primaryContainer,
-                foregroundColor: colorScheme.onPrimaryContainer,
-                child: conversation.type == ConversationType.group
-                    ? const Icon(Icons.group_rounded, size: 18)
-                    : Text(
-                        conversation.initials,
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            conversation.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.titleSmall?.copyWith(
-                              fontWeight: FontWeight.w700,
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              conversation.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -0.2,
+                              ),
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 6),
-                        Tooltip(
-                          message: isPeerVerified
-                              ? '已驗證安全碼 • 端對端加密保護中'
-                              : '端對端加密保護中（X25519 + XChaCha20）',
-                          child: Icon(
-                            isPeerVerified
-                                ? Icons.verified_user_rounded
-                                : Icons.lock_rounded,
-                            size: 15,
-                            color: AppTheme.e2eeBadgeColor,
+                          const SizedBox(width: 6),
+                          Tooltip(
+                            message: isPeerVerified
+                                ? '已驗證安全碼 • 端對端加密保護中'
+                                : '端對端加密保護中（X25519 + XChaCha20）',
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppTheme.e2eeBadgeColor
+                                    .withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Icon(
+                                isPeerVerified
+                                    ? Icons.verified_user_rounded
+                                    : Icons.lock_rounded,
+                                size: 13,
+                                color: AppTheme.e2eeBadgeColor,
+                              ),
+                            ),
                           ),
+                        ],
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        typingUsers.isNotEmpty
+                            ? '${typingUsers.join('、')} 正在輸入中…'
+                            : conversation.type == ConversationType.group
+                                ? '${conversation.memberCount} 位成員 • 端對端加密'
+                                : (conversation.isOnline
+                                    ? '線上 • 端對端加密'
+                                    : '離線 • 端對端加密'),
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: typingUsers.isNotEmpty
+                              ? AppTheme.brandSeed
+                              : conversation.isOnline
+                                  ? AppTheme.onlineGreen
+                                  : colorScheme.onSurfaceVariant,
+                          fontWeight: FontWeight.w600,
                         ),
-                      ],
-                    ),
-                    Text(
-                      typingUsers.isNotEmpty
-                          ? '${typingUsers.join('、')} 正在輸入中…'
-                          : conversation.type == ConversationType.group
-                              ? '${conversation.memberCount} 位成員 • 端對端加密'
-                              : (conversation.isOnline
-                                  ? '線上 • 端對端加密'
-                                  : '離線 • 端對端加密'),
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: typingUsers.isNotEmpty
-                            ? colorScheme.primary
-                            : conversation.isOnline
-                                ? AppTheme.onlineGreen
-                                : colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              PopupMenuButton<DisappearingTimer>(
-                tooltip: '閱後即焚計時器',
-                initialValue: conversation.disappearingTimer,
-                onSelected: (timer) => ref
-                    .read(chatControllerProvider.notifier)
-                    .updateDisappearingTimer(timer),
-                icon: Icon(
-                  Icons.timer_outlined,
-                  color: conversation.disappearingTimer != DisappearingTimer.off
-                      ? AppTheme.disappearingAmber
-                      : colorScheme.onSurfaceVariant,
-                ),
-                itemBuilder: (context) => DisappearingTimer.values
-                    .map(
-                      (timer) => PopupMenuItem(
-                        value: timer,
-                        child: Text('閱後即焚：${timer.label}'),
-                      ),
-                    )
-                    .toList(),
-              ),
-              IconButton(
-                key: const Key('start_voice_call_button'),
-                tooltip: '開始加密語音通話（WebRTC）',
-                onPressed: () => ref
-                    .read(callControllerProvider.notifier)
-                    .startOutgoingCall(
-                      conversationId: conversation.id,
-                      peerDisplayName: conversation.title,
-                      kind: CallKind.voice,
-                    ),
-                icon: const Icon(Icons.call_outlined),
-              ),
-              IconButton(
-                key: const Key('start_video_call_button'),
-                tooltip: '開始加密視訊通話（WebRTC）',
-                onPressed: () => ref
-                    .read(callControllerProvider.notifier)
-                    .startOutgoingCall(
-                      conversationId: conversation.id,
-                      peerDisplayName: conversation.title,
-                      kind: CallKind.video,
-                    ),
-                icon: const Icon(Icons.videocam_outlined),
-              ),
-              IconButton(
-                key: const Key('conversation_info_button'),
-                tooltip: '成員與對話資訊',
-                onPressed: _openConversationInfo,
-                icon: const Icon(Icons.info_outline_rounded),
-              ),
-            ],
-          ),
-        ),
-        if (conversation.disappearingTimer != DisappearingTimer.off)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-            color: AppTheme.disappearingAmber.withValues(alpha: 0.14),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Icon(
-                  Icons.local_fire_department_outlined,
-                  size: 15,
-                  color: AppTheme.disappearingAmber,
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  '已啟用閱後即焚：新訊息將於 ${conversation.disappearingTimer.label} 後自動銷毀',
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: AppTheme.disappearingAmber,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        Expanded(
-          child: ListView.builder(
-            controller: _scrollController,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-            itemCount: messages.length,
-            itemBuilder: (context, index) {
-              final message = messages[index];
-              final isMe =
-                  currentUser != null && message.senderId == currentUser.id;
-              return _MessageBubble(
-                message: message,
-                isMe: isMe,
-                isGroup: conversation.type == ConversationType.group,
-                showSenderName:
-                    conversation.type == ConversationType.group && !isMe,
-                onRetry: message.status == MessageDeliveryStatus.failed
-                    ? () => ref
-                        .read(chatControllerProvider.notifier)
-                        .retryFailedMessage(message)
-                    : null,
-              );
-            },
-          ),
-        ),
-        if (typingUsers.isNotEmpty)
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
-            color: colorScheme.surfaceContainerLow,
-            child: Row(
-              children: [
-                Icon(
-                  Icons.more_horiz_rounded,
-                  size: 16,
-                  color: colorScheme.primary,
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  '${typingUsers.join('、')} 正在輸入中…',
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: colorScheme.primary,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        Container(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
-          decoration: BoxDecoration(
-            color: colorScheme.surface,
-            border: Border(
-              top: BorderSide(
-                color: colorScheme.outlineVariant.withValues(alpha: 0.4),
-              ),
-            ),
-          ),
-          child: SafeArea(
-            top: false,
-            child: _isRecordingVoice
-                ? VoiceRecorderBar(
-                    onCancel: () => setState(() => _isRecordingVoice = false),
-                    onComplete: (payload) async {
-                      setState(() => _isRecordingVoice = false);
-                      await _sendMedia(payload);
-                    },
-                  )
-                : Row(
-                    children: [
-                      IconButton(
-                        key: const Key('attach_media_button'),
-                        tooltip: '傳送加密圖片、影片或檔案',
-                        onPressed: _openAttachmentSheet,
-                        icon: const Icon(Icons.attach_file_rounded),
-                      ),
-                      Expanded(
-                        child: TextField(
-                          key: const Key('message_composer_input'),
-                          controller: _messageController,
-                          minLines: 1,
-                          maxLines: 4,
-                          textInputAction: TextInputAction.send,
-                          onChanged: (value) => ref
-                              .read(chatControllerProvider.notifier)
-                              .notifyComposerChanged(value),
-                          onSubmitted: (_) => _send(),
-                          decoration: const InputDecoration(
-                            hintText: '輸入加密訊息…',
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      IconButton(
-                        key: const Key('start_voice_recording_button'),
-                        tooltip: '錄製加密語音訊息',
-                        onPressed: () =>
-                            setState(() => _isRecordingVoice = true),
-                        icon: const Icon(Icons.mic_none_rounded),
-                      ),
-                      const SizedBox(width: 4),
-                      FilledButton(
-                        key: const Key('send_message_button'),
-                        onPressed: _send,
-                        style: FilledButton.styleFrom(
-                          shape: const CircleBorder(),
-                          padding: const EdgeInsets.all(12),
-                        ),
-                        child: const Icon(Icons.send_rounded, size: 18),
                       ),
                     ],
                   ),
+                ),
+                PopupMenuButton<DisappearingTimer>(
+                  tooltip: '閱後即焚計時器',
+                  initialValue: conversation.disappearingTimer,
+                  onSelected: (timer) => ref
+                      .read(chatControllerProvider.notifier)
+                      .updateDisappearingTimer(timer),
+                  icon: Icon(
+                    Icons.timer_outlined,
+                    size: 20,
+                    color: conversation.disappearingTimer !=
+                            DisappearingTimer.off
+                        ? AppTheme.disappearingAmber
+                        : colorScheme.onSurfaceVariant,
+                  ),
+                  itemBuilder: (context) => DisappearingTimer.values
+                      .map(
+                        (timer) => PopupMenuItem(
+                          value: timer,
+                          child: Text('閱後即焚：${timer.label}'),
+                        ),
+                      )
+                      .toList(),
+                ),
+                const SizedBox(width: 4),
+                GlassIconButton(
+                  key: const Key('start_voice_call_button'),
+                  tooltip: '開始加密語音通話（WebRTC）',
+                  icon: Icons.call_rounded,
+                  onPressed: () => ref
+                      .read(callControllerProvider.notifier)
+                      .startOutgoingCall(
+                        conversationId: conversation.id,
+                        peerDisplayName: conversation.title,
+                        kind: CallKind.voice,
+                      ),
+                ),
+                const SizedBox(width: 6),
+                GlassIconButton(
+                  key: const Key('start_video_call_button'),
+                  tooltip: '開始加密視訊通話（WebRTC）',
+                  icon: Icons.videocam_rounded,
+                  onPressed: () => ref
+                      .read(callControllerProvider.notifier)
+                      .startOutgoingCall(
+                        conversationId: conversation.id,
+                        peerDisplayName: conversation.title,
+                        kind: CallKind.video,
+                      ),
+                ),
+                const SizedBox(width: 6),
+                GlassIconButton(
+                  key: const Key('conversation_info_button'),
+                  tooltip: '成員與對話資訊',
+                  icon: Icons.info_outline_rounded,
+                  onPressed: _openConversationInfo,
+                ),
+              ],
+            ),
           ),
-        ),
-      ],
+          if (conversation.disappearingTimer != DisappearingTimer.off)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+              decoration: BoxDecoration(
+                color: AppTheme.disappearingAmber.withValues(alpha: 0.13),
+                border: Border(
+                  bottom: BorderSide(
+                    color: AppTheme.disappearingAmber.withValues(alpha: 0.25),
+                  ),
+                ),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(
+                    Icons.local_fire_department_rounded,
+                    size: 15,
+                    color: AppTheme.disappearingAmber,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    '已啟用閱後即焚：新訊息將於 ${conversation.disappearingTimer.label} 後自動銷毀',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      color: AppTheme.disappearingAmber,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          Expanded(
+            child: ListView.builder(
+              controller: _scrollController,
+              padding: const EdgeInsets.fromLTRB(16, 18, 16, 12),
+              itemCount: messages.length,
+              itemBuilder: (context, index) {
+                final message = messages[index];
+                final isMe =
+                    currentUser != null && message.senderId == currentUser.id;
+                return _MessageBubble(
+                  message: message,
+                  isMe: isMe,
+                  isGroup: conversation.type == ConversationType.group,
+                  showSenderName:
+                      conversation.type == ConversationType.group && !isMe,
+                  onRetry: message.status == MessageDeliveryStatus.failed
+                      ? () => ref
+                          .read(chatControllerProvider.notifier)
+                          .retryFailedMessage(message)
+                      : null,
+                );
+              },
+            ),
+          ),
+          if (typingUsers.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 2, 18, 6),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: palette.elevatedBg.withValues(alpha: 0.9),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: palette.subtleBorder),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.more_horiz_rounded,
+                        size: 16,
+                        color: AppTheme.brandSeed,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        '${typingUsers.join('、')} 正在輸入中…',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: AppTheme.brandSeed,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          // Floating rounded pill composer bar
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 6, 14, 14),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                decoration: BoxDecoration(
+                  color: palette.composerBg.withValues(alpha: 0.96),
+                  borderRadius: BorderRadius.circular(28),
+                  border: Border.all(color: palette.subtleBorder),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.18),
+                      blurRadius: 22,
+                      offset: const Offset(0, 8),
+                    ),
+                  ],
+                ),
+                child: _isRecordingVoice
+                    ? VoiceRecorderBar(
+                        onCancel: () =>
+                            setState(() => _isRecordingVoice = false),
+                        onComplete: (payload) async {
+                          setState(() => _isRecordingVoice = false);
+                          await _sendMedia(payload);
+                        },
+                      )
+                    : Row(
+                        children: [
+                          IconButton(
+                            key: const Key('attach_media_button'),
+                            tooltip: '傳送加密圖片、影片或檔案',
+                            onPressed: _openAttachmentSheet,
+                            icon: Icon(
+                              Icons.add_circle_outline_rounded,
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          Expanded(
+                            child: TextField(
+                              key: const Key('message_composer_input'),
+                              controller: _messageController,
+                              minLines: 1,
+                              maxLines: 4,
+                              textInputAction: TextInputAction.send,
+                              onChanged: (value) => ref
+                                  .read(chatControllerProvider.notifier)
+                                  .notifyComposerChanged(value),
+                              onSubmitted: (_) => _send(),
+                              decoration: const InputDecoration(
+                                hintText: '輸入端對端加密訊息…',
+                                filled: false,
+                                border: InputBorder.none,
+                                enabledBorder: InputBorder.none,
+                                focusedBorder: InputBorder.none,
+                                contentPadding: EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 10,
+                                ),
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            key: const Key('start_voice_recording_button'),
+                            tooltip: '錄製加密語音訊息',
+                            onPressed: () =>
+                                setState(() => _isRecordingVoice = true),
+                            icon: Icon(
+                              Icons.mic_none_rounded,
+                              color: colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(width: 2),
+                          Container(
+                            width: 42,
+                            height: 42,
+                            decoration: BoxDecoration(
+                              gradient: AppTheme.brandGradient,
+                              shape: BoxShape.circle,
+                              boxShadow: [
+                                BoxShadow(
+                                  color: AppTheme.brandSeed
+                                      .withValues(alpha: 0.4),
+                                  blurRadius: 12,
+                                  offset: const Offset(0, 4),
+                                ),
+                              ],
+                            ),
+                            child: Material(
+                              color: Colors.transparent,
+                              shape: const CircleBorder(),
+                              child: InkWell(
+                                key: const Key('send_message_button'),
+                                customBorder: const CircleBorder(),
+                                onTap: _send,
+                                child: const Icon(
+                                  Icons.arrow_upward_rounded,
+                                  color: Colors.white,
+                                  size: 20,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -499,34 +585,47 @@ class _MessageBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final palette = context.palette;
 
     if (message.type == MessageType.system) {
       return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 10),
+        padding: const EdgeInsets.symmetric(vertical: 12),
         child: Center(
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
             decoration: BoxDecoration(
-              color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.65),
+              color: palette.elevatedBg.withValues(alpha: 0.78),
               borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: palette.subtleBorder),
             ),
-            child: Text(
-              message.content,
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-              ),
-              textAlign: TextAlign.center,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.lock_outline_rounded,
+                  size: 12,
+                  color: AppTheme.e2eeBadgeColor,
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    message.content,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              ],
             ),
           ),
         ),
       );
     }
 
-    final bubbleColor =
-        isMe ? colorScheme.primary : colorScheme.surfaceContainerHigh;
-    final textColor = isMe ? colorScheme.onPrimary : colorScheme.onSurface;
+    final textColor = isMe ? Colors.white : colorScheme.onSurface;
     final subtleColor = isMe
-        ? colorScheme.onPrimary.withValues(alpha: 0.78)
+        ? Colors.white.withValues(alpha: 0.78)
         : colorScheme.onSurfaceVariant;
 
     final isMedia = message.type == MessageType.image ||
@@ -537,100 +636,121 @@ class _MessageBubble extends StatelessWidget {
     return Align(
       alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 480),
+        constraints: const BoxConstraints(maxWidth: 460),
         child: Container(
           margin: const EdgeInsets.only(bottom: 10),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
           decoration: BoxDecoration(
-            color: message.isOptimistic
-                ? bubbleColor.withValues(alpha: 0.8)
-                : bubbleColor,
+            gradient: isMe ? AppTheme.outgoingBubbleGradient : null,
+            color: isMe ? null : palette.incomingBubble,
+            border: isMe ? null : Border.all(color: palette.subtleBorder),
             borderRadius: BorderRadius.only(
-              topLeft: const Radius.circular(18),
-              topRight: const Radius.circular(18),
-              bottomLeft: Radius.circular(isMe ? 18 : 4),
-              bottomRight: Radius.circular(isMe ? 4 : 18),
+              topLeft: const Radius.circular(20),
+              topRight: const Radius.circular(20),
+              bottomLeft: Radius.circular(isMe ? 20 : 6),
+              bottomRight: Radius.circular(isMe ? 6 : 20),
             ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (showSenderName) ...[
-                Text(
-                  message.senderName,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: colorScheme.primary,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 4),
-              ],
-              if (isMedia)
-                EncryptedMediaBubble(
-                  message: message,
-                  textColor: textColor,
-                  subtleColor: subtleColor,
-                )
-              else
-                Text(
-                  message.content,
-                  style: theme.textTheme.bodyMedium?.copyWith(color: textColor),
-                ),
-              const SizedBox(height: 4),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (message.isDisappearing) ...[
-                    Icon(Icons.timer_outlined, size: 12, color: subtleColor),
-                    const SizedBox(width: 4),
-                  ],
-                  Text(
-                    DateFormat('HH:mm').format(message.createdAt),
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: subtleColor,
-                      fontSize: 11,
-                    ),
-                  ),
-                  if (isMe) ...[
-                    const SizedBox(width: 4),
-                    Icon(
-                      _statusIcon(message.status),
-                      size: 14,
-                      color: message.status == MessageDeliveryStatus.failed
-                          ? colorScheme.errorContainer
-                          : message.status == MessageDeliveryStatus.read
-                              ? Colors.lightGreenAccent
-                              : subtleColor,
-                    ),
-                    if (message.status == MessageDeliveryStatus.read &&
-                        isGroup &&
-                        message.readByCount > 0) ...[
-                      const SizedBox(width: 3),
-                      Text(
-                        '已讀 ${message.readByCount}',
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: subtleColor,
-                          fontSize: 10,
-                        ),
-                      ),
-                    ],
-                    if (onRetry != null) ...[
-                      const SizedBox(width: 6),
-                      InkWell(
-                        onTap: onRetry,
-                        child: Text(
-                          '重試',
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: colorScheme.errorContainer,
-                            decoration: TextDecoration.underline,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ],
+            boxShadow: [
+              BoxShadow(
+                color: isMe
+                    ? AppTheme.brandSeed.withValues(alpha: 0.22)
+                    : Colors.black.withValues(alpha: 0.08),
+                blurRadius: 14,
+                offset: const Offset(0, 5),
               ),
             ],
+          ),
+          child: Opacity(
+            opacity: message.isOptimistic ? 0.82 : 1,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (showSenderName) ...[
+                  Text(
+                    message.senderName,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: AppTheme.brandSeed,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                ],
+                if (isMedia)
+                  EncryptedMediaBubble(
+                    message: message,
+                    textColor: textColor,
+                    subtleColor: subtleColor,
+                  )
+                else
+                  Text(
+                    message.content,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: textColor,
+                      height: 1.4,
+                    ),
+                  ),
+                const SizedBox(height: 5),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (message.isDisappearing) ...[
+                      Icon(
+                        Icons.local_fire_department_rounded,
+                        size: 12,
+                        color: isMe
+                            ? Colors.amberAccent
+                            : AppTheme.disappearingAmber,
+                      ),
+                      const SizedBox(width: 4),
+                    ],
+                    Text(
+                      DateFormat('HH:mm').format(message.createdAt),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: subtleColor,
+                        fontSize: 11,
+                      ),
+                    ),
+                    if (isMe) ...[
+                      const SizedBox(width: 4),
+                      Icon(
+                        _statusIcon(message.status),
+                        size: 14,
+                        color: message.status == MessageDeliveryStatus.failed
+                            ? Colors.amberAccent
+                            : message.status == MessageDeliveryStatus.read
+                                ? Colors.lightGreenAccent
+                                : subtleColor,
+                      ),
+                      if (message.status == MessageDeliveryStatus.read &&
+                          isGroup &&
+                          message.readByCount > 0) ...[
+                        const SizedBox(width: 3),
+                        Text(
+                          '已讀 ${message.readByCount}',
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            color: subtleColor,
+                            fontSize: 10,
+                          ),
+                        ),
+                      ],
+                      if (onRetry != null) ...[
+                        const SizedBox(width: 6),
+                        InkWell(
+                          onTap: onRetry,
+                          child: Text(
+                            '重試',
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: Colors.amberAccent,
+                              decoration: TextDecoration.underline,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
