@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:whistle_chat/core/theme/app_theme.dart';
+import 'package:whistle_chat/core/widgets/modern_widgets.dart';
 import 'package:whistle_chat/features/chat/domain/chat_models.dart';
 import 'package:whistle_chat/features/chat/presentation/chat_controller.dart';
 
@@ -173,36 +174,41 @@ class ConversationListPane extends ConsumerWidget {
     final conversations = state.filteredConversations;
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final palette = context.palette;
 
     return Container(
-      color: colorScheme.surface,
+      color: palette.panelBg,
       child: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 12, 10),
+            padding: const EdgeInsets.fromLTRB(18, 16, 14, 12),
             child: Row(
               children: [
                 Text(
                   '訊息',
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w700,
+                  style: theme.textTheme.headlineSmall?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.5,
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 10),
                 Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
+                    horizontal: 9,
+                    vertical: 4,
                   ),
                   decoration: BoxDecoration(
                     color: AppTheme.e2eeBadgeColor.withValues(alpha: 0.14),
                     borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: AppTheme.e2eeBadgeColor.withValues(alpha: 0.35),
+                    ),
                   ),
                   child: const Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Icon(
-                        Icons.verified_user_outlined,
+                        Icons.verified_user_rounded,
                         size: 13,
                         color: AppTheme.e2eeBadgeColor,
                       ),
@@ -211,25 +217,28 @@ class ConversationListPane extends ConsumerWidget {
                         'E2EE',
                         style: TextStyle(
                           fontSize: 11,
-                          fontWeight: FontWeight.w600,
+                          fontWeight: FontWeight.w700,
                           color: AppTheme.e2eeBadgeColor,
+                          letterSpacing: 0.3,
                         ),
                       ),
                     ],
                   ),
                 ),
                 const Spacer(),
-                IconButton(
+                GlassIconButton(
                   tooltip: '建立新對話',
+                  icon: Icons.edit_rounded,
                   onPressed: () => _showCreateConversationDialog(context, ref),
-                  icon: const Icon(Icons.edit_square),
                 ),
-                if (onOpenSettings != null)
-                  IconButton(
+                if (onOpenSettings != null) ...[
+                  const SizedBox(width: 8),
+                  GlassIconButton(
                     tooltip: '設定',
+                    icon: Icons.settings_outlined,
                     onPressed: onOpenSettings,
-                    icon: const Icon(Icons.settings_outlined),
                   ),
+                ],
               ],
             ),
           ),
@@ -239,63 +248,100 @@ class ConversationListPane extends ConsumerWidget {
               onChanged: (value) => ref
                   .read(chatControllerProvider.notifier)
                   .setSearchQuery(value),
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 hintText: '搜尋聯絡人、群組或訊息…',
-                prefixIcon: Icon(Icons.search_rounded, size: 20),
+                prefixIcon: const Icon(Icons.search_rounded, size: 20),
                 isDense: true,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(999),
+                  borderSide: BorderSide(color: palette.subtleBorder),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(999),
+                  borderSide: BorderSide(color: palette.subtleBorder),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(999),
+                  borderSide: const BorderSide(
+                    color: AppTheme.brandSeed,
+                    width: 1.5,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Container(
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                color: palette.elevatedBg,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: palette.subtleBorder),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: _ModernFilterTab(
+                      label: '全部',
+                      selected: state.filter == ConversationFilter.all,
+                      onTap: () => ref
+                          .read(chatControllerProvider.notifier)
+                          .setFilter(ConversationFilter.all),
+                    ),
+                  ),
+                  Expanded(
+                    child: _ModernFilterTab(
+                      label: '未讀',
+                      selected: state.filter == ConversationFilter.unread,
+                      onTap: () => ref
+                          .read(chatControllerProvider.notifier)
+                          .setFilter(ConversationFilter.unread),
+                    ),
+                  ),
+                  Expanded(
+                    child: _ModernFilterTab(
+                      label: '群組',
+                      selected: state.filter == ConversationFilter.groups,
+                      onTap: () => ref
+                          .read(chatControllerProvider.notifier)
+                          .setFilter(ConversationFilter.groups),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
           const SizedBox(height: 10),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              children: [
-                _FilterChip(
-                  label: '全部',
-                  selected: state.filter == ConversationFilter.all,
-                  onSelected: () => ref
-                      .read(chatControllerProvider.notifier)
-                      .setFilter(ConversationFilter.all),
-                ),
-                const SizedBox(width: 8),
-                _FilterChip(
-                  label: '未讀',
-                  selected: state.filter == ConversationFilter.unread,
-                  onSelected: () => ref
-                      .read(chatControllerProvider.notifier)
-                      .setFilter(ConversationFilter.unread),
-                ),
-                const SizedBox(width: 8),
-                _FilterChip(
-                  label: '群組',
-                  selected: state.filter == ConversationFilter.groups,
-                  onSelected: () => ref
-                      .read(chatControllerProvider.notifier)
-                      .setFilter(ConversationFilter.groups),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 8),
-          const Divider(height: 1),
           Expanded(
             child: state.isLoading
                 ? const Center(child: CircularProgressIndicator())
                 : conversations.isEmpty
                     ? Center(
-                        child: Text(
-                          '找不到符合條件的對話',
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: colorScheme.onSurfaceVariant,
-                          ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.search_off_rounded,
+                              size: 40,
+                              color: colorScheme.onSurfaceVariant
+                                  .withValues(alpha: 0.45),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              '找不到符合條件的對話',
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                color: colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
                         ),
                       )
                     : ListView.separated(
-                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        padding: const EdgeInsets.fromLTRB(10, 4, 10, 14),
                         itemCount: conversations.length,
-                        separatorBuilder: (_, _) => const SizedBox(height: 2),
+                        separatorBuilder: (_, _) => const SizedBox(height: 4),
                         itemBuilder: (context, index) {
                           final conversation = conversations[index];
                           final isSelected =
@@ -314,24 +360,44 @@ class ConversationListPane extends ConsumerWidget {
   }
 }
 
-class _FilterChip extends StatelessWidget {
-  const _FilterChip({
+class _ModernFilterTab extends StatelessWidget {
+  const _ModernFilterTab({
     required this.label,
     required this.selected,
-    required this.onSelected,
+    required this.onTap,
   });
 
   final String label;
   final bool selected;
-  final VoidCallback onSelected;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return ChoiceChip(
-      label: Text(label),
-      selected: selected,
-      onSelected: (_) => onSelected(),
-      visualDensity: VisualDensity.compact,
+    final colorScheme = Theme.of(context).colorScheme;
+    final palette = context.palette;
+
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 170),
+        padding: const EdgeInsets.symmetric(vertical: 7),
+        decoration: BoxDecoration(
+          color: selected ? palette.panelBg : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          border: selected ? Border.all(color: palette.subtleBorder) : null,
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            color: selected
+                ? colorScheme.onSurface
+                : colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ),
     );
   }
 }
@@ -359,61 +425,39 @@ class _ConversationTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
+    final palette = context.palette;
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8),
-      child: Material(
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 160),
+      decoration: BoxDecoration(
         color: isSelected
-            ? colorScheme.primaryContainer.withValues(alpha: 0.55)
+            ? AppTheme.brandSeed.withValues(alpha: 0.13)
             : Colors.transparent,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(
+          color: isSelected
+              ? AppTheme.brandSeed.withValues(alpha: 0.38)
+              : Colors.transparent,
+        ),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(18),
         child: InkWell(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(18),
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
             child: Row(
               children: [
-                Stack(
-                  children: [
-                    CircleAvatar(
-                      radius: 22,
-                      backgroundColor:
-                          conversation.type == ConversationType.group
-                              ? colorScheme.tertiaryContainer
-                              : colorScheme.primaryContainer,
-                      foregroundColor:
-                          conversation.type == ConversationType.group
-                              ? colorScheme.onTertiaryContainer
-                              : colorScheme.onPrimaryContainer,
-                      child: conversation.type == ConversationType.group
-                          ? const Icon(Icons.group_rounded, size: 20)
-                          : Text(
-                              conversation.initials,
-                              style:
-                                  const TextStyle(fontWeight: FontWeight.w700),
-                            ),
-                    ),
-                    if (conversation.isOnline)
-                      Positioned(
-                        right: 0,
-                        bottom: 0,
-                        child: Container(
-                          width: 12,
-                          height: 12,
-                          decoration: BoxDecoration(
-                            color: AppTheme.onlineGreen,
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: colorScheme.surface,
-                              width: 2,
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
+                GradientAvatar(
+                  seed: conversation.id,
+                  initials: conversation.initials,
+                  radius: 23,
+                  isGroup: conversation.type == ConversationType.group,
+                  isOnline: conversation.isOnline,
                 ),
-                const SizedBox(width: 12),
+                const SizedBox(width: 13),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -426,14 +470,15 @@ class _ConversationTile extends StatelessWidget {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.titleSmall?.copyWith(
-                                fontWeight: FontWeight.w600,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: -0.1,
                               ),
                             ),
                           ),
                           if (conversation.disappearingTimer !=
                               DisappearingTimer.off) ...[
                             const Icon(
-                              Icons.timer_outlined,
+                              Icons.local_fire_department_rounded,
                               size: 14,
                               color: AppTheme.disappearingAmber,
                             ),
@@ -442,12 +487,17 @@ class _ConversationTile extends StatelessWidget {
                           Text(
                             _formatTimestamp(conversation.lastMessageAt),
                             style: theme.textTheme.labelSmall?.copyWith(
-                              color: colorScheme.onSurfaceVariant,
+                              color: conversation.unreadCount > 0
+                                  ? AppTheme.brandSeed
+                                  : colorScheme.onSurfaceVariant,
+                              fontWeight: conversation.unreadCount > 0
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 4),
+                      const SizedBox(height: 5),
                       Row(
                         children: [
                           Expanded(
@@ -456,7 +506,12 @@ class _ConversationTile extends StatelessWidget {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.bodySmall?.copyWith(
-                                color: colorScheme.onSurfaceVariant,
+                                color: conversation.unreadCount > 0
+                                    ? colorScheme.onSurface
+                                    : colorScheme.onSurfaceVariant,
+                                fontWeight: conversation.unreadCount > 0
+                                    ? FontWeight.w500
+                                    : FontWeight.w400,
                               ),
                             ),
                           ),
@@ -464,19 +519,37 @@ class _ConversationTile extends StatelessWidget {
                             const SizedBox(width: 8),
                             Container(
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 2,
+                                horizontal: 8,
+                                vertical: 3,
                               ),
                               decoration: BoxDecoration(
-                                color: colorScheme.primary,
+                                gradient: AppTheme.brandGradient,
                                 borderRadius: BorderRadius.circular(999),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: AppTheme.brandSeed
+                                        .withValues(alpha: 0.4),
+                                    blurRadius: 8,
+                                  ),
+                                ],
                               ),
                               child: Text(
                                 '${conversation.unreadCount}',
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  color: colorScheme.onPrimary,
-                                  fontWeight: FontWeight.w700,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
                                 ),
+                              ),
+                            ),
+                          ] else if (isSelected) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              width: 6,
+                              height: 6,
+                              decoration: BoxDecoration(
+                                color: palette.subtleBorder,
+                                shape: BoxShape.circle,
                               ),
                             ),
                           ],

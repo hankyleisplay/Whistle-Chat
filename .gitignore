@@ -52,3 +52,9 @@ app.*.map.json
 .env.local
 supabase/.temp/
 
+# Android release signing secrets (never commit)
+android/key.properties
+*.jks
+*.keystore
+
+
